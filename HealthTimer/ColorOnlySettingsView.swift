@@ -1,0 +1,49 @@
+//
+//  ColorOnlySettingsView.swift
+//  HealthTimer
+//
+
+import SwiftUI
+
+struct ColorOnlySettingsView: View {
+    @Bindable var settings: FlipClockSettings
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 20) {
+            Text("外观设置")
+                .font(.headline)
+
+            ColorPicker("窗口背景色", selection: $settings.backgroundColor, supportsOpacity: true)
+
+            ColorPicker("翻页数字颜色", selection: $settings.foregroundColor, supportsOpacity: true)
+
+            HStack {
+                Text("字号")
+                Slider(value: $settings.fontSize, in: ClockLayout.fontSizeRange, step: 1)
+                Text("\(Int(settings.fontSize))")
+                    .monospacedDigit()
+                    .frame(width: 40, alignment: .trailing)
+            }
+
+            Text("500 时尽量填满窗口")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+
+            FlipClockView(
+                timeString: "12:34:56",
+                settings: settings
+            )
+            .frame(height: 120)
+            .clipShape(RoundedRectangle(cornerRadius: 8))
+
+            HStack {
+                Spacer()
+                Button("完成") { dismiss() }
+                    .keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding(24)
+        .frame(width: 420)
+    }
+}
