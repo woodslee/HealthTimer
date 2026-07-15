@@ -30,6 +30,7 @@ struct TimerContentView: View {
         .sheet(isPresented: $showSettings) {
             ColorOnlySettingsView(settings: settings)
         }
+        .preventIdleSleepWhilePresented()
     }
 }
 

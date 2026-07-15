@@ -37,6 +37,7 @@ struct FlipCountView: View {
         .sheet(isPresented: $showSettings) {
             FlipCountSettingsView(settings: settings)
         }
+        .preventIdleSleepWhilePresented()
     }
 
     private var restOverlay: some View {
