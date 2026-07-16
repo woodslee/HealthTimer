@@ -16,7 +16,7 @@ struct RestCountdownRingView: View {
 
     var body: some View {
         let side = max(48, diameter)
-        let lineWidth = max(4, side * 0.06)
+        let lineWidth = max(6, side * 0.08)
 
         ZStack {
             Circle()
@@ -26,7 +26,7 @@ struct RestCountdownRingView: View {
                 .trim(from: 0, to: max(0, min(1, progress)))
                 .stroke(
                     foregroundColor,
-                    style: StrokeStyle(lineWidth: lineWidth, lineCap: .round)
+                    style: StrokeStyle(lineWidth: lineWidth, lineCap: .butt)
                 )
                 .rotationEffect(.degrees(-90))
 

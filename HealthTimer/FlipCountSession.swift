@@ -10,7 +10,10 @@ import Foundation
 final class FlipCountSession {
     enum Phase: Equatable {
         case idle
+        /// 开始前的准备倒计时
+        case preparing
         case counting
+        /// 组间休息倒计时
         case resting
         case finished
     }
@@ -29,9 +32,14 @@ final class FlipCountSession {
     private var elapsed: TimeInterval = 0
     private var restDeadline: Date?
 
+    /// 是否处于准备或组间休息倒计时（显示圆环）
+    var isInCountdown: Bool {
+        phase == .preparing || phase == .resting
+    }
+
     var displayValue: Int {
         switch phase {
-        case .resting: restDisplaySeconds
+        case .preparing, .resting: restDisplaySeconds
         default: currentRep
         }
     }
@@ -42,21 +50,16 @@ final class FlipCountSession {
 
     func start(settings: FlipCountSettings) {
         stopTimer()
-        phase = .counting
         currentSet = 1
         currentRep = 0
-        restRemaining = 0
-        restTotalSeconds = 0
-        restProgress = 0
-        restDisplaySeconds = 0
-        restDeadline = nil
         elapsed = 0
+        beginCountdown(totalSeconds: settings.restSeconds, phase: .preparing)
         startTimer(settings: settings)
     }
 
     func pause() {
         stopTimer()
-        if phase == .counting || phase == .resting {
+        if phase == .counting || phase == .resting || phase == .preparing {
             phase = .idle
         }
     }
@@ -89,16 +92,24 @@ final class FlipCountSession {
         timer = nil
     }
 
-    private func beginRest(totalSeconds: Int) {
+    private func beginCountdown(totalSeconds: Int, phase: Phase) {
         restTotalSeconds = totalSeconds
         restDeadline = Date().addingTimeInterval(TimeInterval(totalSeconds))
-        phase = .resting
+        self.phase = phase
         elapsed = 0
         updateRestState()
     }
 
+    private func clearCountdown() {
+        restDeadline = nil
+        restTotalSeconds = 0
+        restProgress = 0
+        restDisplaySeconds = 0
+        restRemaining = 0
+    }
+
     private func updateRestState() {
-        guard phase == .resting, restTotalSeconds > 0, let deadline = restDeadline else {
+        guard isInCountdown, restTotalSeconds > 0, let deadline = restDeadline else {
             restProgress = 0
             restDisplaySeconds = 0
             restRemaining = 0
@@ -109,6 +120,13 @@ final class FlipCountSession {
         restProgress = remaining / Double(restTotalSeconds)
         restDisplaySeconds = max(0, Int(ceil(remaining)))
         restRemaining = restDisplaySeconds
+    }
+
+    private func finishCountdown() {
+        clearCountdown()
+        currentRep = 0
+        phase = .counting
+        elapsed = 0
     }
 
     private func tick(settings: FlipCountSettings) {
@@ -124,22 +142,21 @@ final class FlipCountSession {
                     phase = .finished
                     stopTimer()
                 } else {
-                    beginRest(totalSeconds: settings.restSeconds)
+                    beginCountdown(totalSeconds: settings.restSeconds, phase: .resting)
                 }
             }
+
+        case .preparing:
+            updateRestState()
+            guard restProgress <= 0 else { return }
+            // 准备结束：进入第 1 组，不增加组号
+            finishCountdown()
 
         case .resting:
             updateRestState()
             guard restProgress <= 0 else { return }
             currentSet += 1
-            currentRep = 0
-            restDeadline = nil
-            restTotalSeconds = 0
-            restProgress = 0
-            restDisplaySeconds = 0
-            restRemaining = 0
-            phase = .counting
-            elapsed = 0
+            finishCountdown()
 
         default:
             break
