@@ -29,7 +29,7 @@ final class FlipCountSession {
     private(set) var restDisplaySeconds: Int = 0
 
     private var timer: Timer?
-    private var elapsed: TimeInterval = 0
+    private var repDeadline: Date?
     private var restDeadline: Date?
 
     /// 是否处于准备或组间休息倒计时（显示圆环）
@@ -52,7 +52,6 @@ final class FlipCountSession {
         stopTimer()
         currentSet = 1
         currentRep = 0
-        elapsed = 0
         beginCountdown(totalSeconds: settings.restSeconds, phase: .preparing)
         startTimer(settings: settings)
     }
@@ -74,12 +73,12 @@ final class FlipCountSession {
         restProgress = 0
         restDisplaySeconds = 0
         restDeadline = nil
-        elapsed = 0
+        repDeadline = nil
     }
 
     private func startTimer(settings: FlipCountSettings) {
         let timer = Timer(timeInterval: 0.05, repeats: true) { [weak self] _ in
-            Task { @MainActor in
+            Task { @MainActor [weak self] in
                 self?.tick(settings: settings)
             }
         }
@@ -96,7 +95,7 @@ final class FlipCountSession {
         restTotalSeconds = totalSeconds
         restDeadline = Date().addingTimeInterval(TimeInterval(totalSeconds))
         self.phase = phase
-        elapsed = 0
+        repDeadline = nil
         updateRestState()
     }
 
@@ -122,41 +121,43 @@ final class FlipCountSession {
         restRemaining = restDisplaySeconds
     }
 
-    private func finishCountdown() {
+    private func finishCountdown(settings: FlipCountSettings) {
         clearCountdown()
-        currentRep = 0
+        // 每组从 1 开始，每个次数（包括最后一次）都完整显示一个间隔。
+        currentRep = 1
         phase = .counting
-        elapsed = 0
+        repDeadline = Date().addingTimeInterval(settings.countInterval)
     }
 
     private func tick(settings: FlipCountSettings) {
         switch phase {
         case .counting:
-            elapsed += 0.05
-            guard elapsed >= settings.countInterval else { return }
-            elapsed = 0
-            currentRep += 1
+            guard let repDeadline, Date() >= repDeadline else { return }
 
             if currentRep >= settings.repsPerSet {
+                self.repDeadline = nil
                 if currentSet >= settings.totalSets {
                     phase = .finished
                     stopTimer()
                 } else {
                     beginCountdown(totalSeconds: settings.restSeconds, phase: .resting)
                 }
+            } else {
+                currentRep += 1
+                self.repDeadline = Date().addingTimeInterval(settings.countInterval)
             }
 
         case .preparing:
             updateRestState()
             guard restProgress <= 0 else { return }
             // 准备结束：进入第 1 组，不增加组号
-            finishCountdown()
+            finishCountdown(settings: settings)
 
         case .resting:
             updateRestState()
             guard restProgress <= 0 else { return }
             currentSet += 1
-            finishCountdown()
+            finishCountdown(settings: settings)
 
         default:
             break

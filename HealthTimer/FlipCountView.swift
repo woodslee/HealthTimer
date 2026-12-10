@@ -11,72 +11,99 @@ struct FlipCountView: View {
     @State private var showSettings = false
 
     var body: some View {
-        @Bindable var session = session
-
         VStack(spacing: 0) {
-            ZStack {
-                FlipNumberDisplayView(
-                    displayString: session.displayString,
-                    settings: settings.appearance,
-                    digitCount: 3,
-                    colonCount: 0
-                )
-                .contentShape(Rectangle())
-                .onTapGesture(count: 2) {
-                    showSettings = true
-                }
+            GeometryReader { geometry in
+                let headingSize = min(48, max(24, min(geometry.size.width * 0.065, geometry.size.height * 0.12)))
 
-                if session.isInCountdown {
-                    restOverlay
+                VStack(spacing: 12) {
+                    VStack(spacing: 6) {
+                        Text(groupTitle)
+                            .font(.system(size: headingSize, weight: .semibold, design: .rounded))
+                            .monospacedDigit()
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.75)
+                            .accessibilityAddTraits(.isHeader)
+
+                        Text(phaseDescription)
+                            .font(.system(size: max(14, headingSize * 0.5), weight: .medium))
+                            .foregroundStyle(settings.appearance.foregroundColor.opacity(0.8))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.8)
+                    }
+                    .foregroundStyle(settings.appearance.foregroundColor)
+
+                    if session.isInCountdown {
+                        countdownDisplay
+                    } else {
+                        FlipNumberDisplayView(
+                            displayString: session.displayString,
+                            settings: settings.appearance,
+                            digitCount: 3,
+                            colonCount: 0
+                        )
+                    }
                 }
+                .padding(.horizontal, 20)
+                .padding(.vertical, 16)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
+            .background(settings.appearance.backgroundColor)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .contentShape(Rectangle())
+            .onTapGesture(count: 2) {
+                showSettings = true
+            }
 
             controlBar
         }
+        .frame(minWidth: 360, minHeight: 280)
         .sheet(isPresented: $showSettings) {
             FlipCountSettingsView(settings: settings)
         }
         .preventIdleSleepWhilePresented()
     }
 
-    private var restOverlay: some View {
+    private var countdownDisplay: some View {
         GeometryReader { geometry in
             let diameter = ClockLayout.restRingDiameter(
-                in: geometry.size,
+                in: CGSize(width: max(0, geometry.size.width - 16), height: max(0, geometry.size.height - 16)),
                 fontSize: settings.appearance.fontSize
             )
 
-            ZStack {
-                settings.appearance.backgroundColor
-
-                VStack(spacing: diameter * 0.1) {
-                    Text(session.phase == .preparing ? "准备" : "休息")
-                        .font(.system(size: diameter * 0.12, weight: .medium))
-                        .foregroundStyle(settings.appearance.foregroundColor.opacity(0.7))
-
-                    RestCountdownRingView(
-                        seconds: session.restDisplaySeconds,
-                        progress: session.restProgress,
-                        diameter: diameter,
-                        foregroundColor: settings.appearance.foregroundColor,
-                        trackColor: settings.appearance.foregroundColor.opacity(0.22)
-                    )
-
-                    Text(
-                        session.phase == .preparing
-                            ? "即将开始第 1 / \(settings.totalSets) 组"
-                            : "第 \(session.currentSet) / \(settings.totalSets) 组"
-                    )
-                        .font(.system(size: diameter * 0.08, weight: .semibold))
-                        .foregroundStyle(settings.appearance.foregroundColor.opacity(0.6))
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-            }
+            RestCountdownRingView(
+                seconds: session.restDisplaySeconds,
+                progress: session.restProgress,
+                diameter: diameter,
+                foregroundColor: settings.appearance.foregroundColor,
+                trackColor: settings.appearance.foregroundColor.opacity(0.22)
+            )
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .contentShape(Rectangle())
-        .onTapGesture(count: 2) {
-            showSettings = true
+    }
+
+    private var groupTitle: String {
+        switch session.phase {
+        case .idle, .preparing:
+            "即将开始第 1 / \(settings.totalSets) 组"
+        case .counting:
+            "第 \(session.currentSet) / \(settings.totalSets) 组"
+        case .resting:
+            "下一组 \(session.currentSet + 1) / \(settings.totalSets)"
+        case .finished:
+            "全部 \(settings.totalSets) 组完成"
+        }
+    }
+
+    private var phaseDescription: String {
+        switch session.phase {
+        case .idle, .counting:
+            "每组 \(settings.repsPerSet) 次 · 每次 \(String(format: "%.1f", settings.countInterval)) 秒"
+        case .preparing:
+            "准备"
+        case .resting:
+            "组间休息 · 第 \(session.currentSet) 组已完成"
+        case .finished:
+            "训练完成"
         }
     }
 
@@ -114,11 +141,11 @@ struct FlipCountView: View {
     private var statusText: String {
         switch session.phase {
         case .idle:
-            "第 1 / \(settings.totalSets) 组 · 每组 \(settings.repsPerSet) 次"
+            "等待开始"
         case .preparing:
             "准备开始 · \(session.restDisplaySeconds) 秒"
         case .counting:
-            "第 \(session.currentSet) / \(settings.totalSets) 组 · 计数中"
+            "计数中 · \(session.currentRep) / \(settings.repsPerSet) 次"
         case .resting:
             "组间休息 · \(session.restDisplaySeconds) 秒"
         case .finished:

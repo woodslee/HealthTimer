@@ -34,6 +34,9 @@
 - 全部组完成后提示结束；支持开始、暂停、重置
 - **双击**主界面打开设置（训练参数 + 外观）
 - 训练参数与外观设置均持久化保存
+- 计数从 1 显示到目标次数，每个次数（包括各组最后一次）保留完整的计数间隔后再切换
+- 准备、计数和休息阶段在主显示区突出组数进度；休息时显示下一组信息
+- 外观设置独立于数字时钟，首次使用时继承旧版已有外观，之后分别保存
 
 ## 系统要求
 
@@ -71,6 +74,15 @@ xcodebuild -project HealthTimer.xcodeproj -scheme HealthTimer -configuration Rel
 ```bash
 open ~/Library/Developer/Xcode/DerivedData/HealthTimer-*/Build/Products/Debug/HealthTimer.app
 ```
+
+## 回归检查
+
+```bash
+bash Scripts/run-regression-tests.sh
+```
+
+检查每组计数的完整显示时间、单次和多组边界、重置，以及外观设置迁移和双向隔离。
+测试使用独立的临时偏好设置，不会更改应用中的个人设置。
 
 ## 项目结构
 

@@ -9,39 +9,70 @@ import SwiftUI
 @MainActor
 @Observable
 final class FlipClockSettings {
+    enum Scope: String {
+        case clock = "flip"
+        case counter = "count.appearance"
+    }
+
+    private let defaults: UserDefaults
+    private let keys: Keys
+
     var backgroundColor: Color {
-        didSet { saveColor(backgroundColor, forKey: Keys.background) }
+        didSet { saveColor(backgroundColor, forKey: keys.background) }
     }
     var foregroundColor: Color {
-        didSet { saveColor(foregroundColor, forKey: Keys.foreground) }
+        didSet { saveColor(foregroundColor, forKey: keys.foreground) }
     }
     var fontSize: CGFloat {
-        didSet { UserDefaults.standard.set(Double(fontSize), forKey: Keys.fontSize) }
+        didSet { defaults.set(Double(fontSize), forKey: keys.fontSize) }
     }
 
-    private enum Keys {
-        static let background = "flip.backgroundColor"
-        static let foreground = "flip.foregroundColor"
-        static let fontSize = "flip.fontSize"
+    private struct Keys {
+        let background: String
+        let foreground: String
+        let fontSize: String
+
+        init(scope: Scope) {
+            background = "\(scope.rawValue).backgroundColor"
+            foreground = "\(scope.rawValue).foregroundColor"
+            fontSize = "\(scope.rawValue).fontSize"
+        }
     }
 
-    init() {
-        backgroundColor = Self.loadColor(forKey: Keys.background, default: .black)
-        foregroundColor = Self.loadColor(forKey: Keys.foreground, default: Color(white: 0.92))
-        let size = UserDefaults.standard.double(forKey: Keys.fontSize)
+    init(scope: Scope = .clock, defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        keys = Keys(scope: scope)
+
+        // 分组定时器首次使用独立设置时，继承旧版共用的外观。
+        // 同时保存缺省值，防止以后再次从时钟设置中读取。
+        if scope == .counter {
+            let legacy = Keys(scope: .clock)
+            let initialValues: [(String, String, Any)] = [
+                (keys.background, legacy.background, [0.0, 0.0, 0.0, 1.0]),
+                (keys.foreground, legacy.foreground, [0.92, 0.92, 0.92, 1.0]),
+                (keys.fontSize, legacy.fontSize, 72.0),
+            ]
+            for (key, legacyKey, fallback) in initialValues where defaults.object(forKey: key) == nil {
+                defaults.set(defaults.object(forKey: legacyKey) ?? fallback, forKey: key)
+            }
+        }
+
+        backgroundColor = Self.loadColor(forKey: keys.background, defaults: defaults, default: .black)
+        foregroundColor = Self.loadColor(forKey: keys.foreground, defaults: defaults, default: Color(white: 0.92))
+        let size = defaults.double(forKey: keys.fontSize)
         fontSize = size > 0 ? CGFloat(size) : 72
     }
 
     private func saveColor(_ color: Color, forKey key: String) {
         guard let components = color.rgbaComponents else { return }
-        UserDefaults.standard.set(
+        defaults.set(
             [components.red, components.green, components.blue, components.alpha],
             forKey: key
         )
     }
 
-    private static func loadColor(forKey key: String, default defaultColor: Color) -> Color {
-        guard let array = UserDefaults.standard.array(forKey: key) as? [Double],
+    private static func loadColor(forKey key: String, defaults: UserDefaults, default defaultColor: Color) -> Color {
+        guard let array = defaults.array(forKey: key) as? [Double],
               array.count == 4
         else { return defaultColor }
         return Color(red: array[0], green: array[1], blue: array[2], opacity: array[3])
