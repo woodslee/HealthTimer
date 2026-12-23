@@ -14,6 +14,7 @@ struct HealthTimerRegressionTests {
             try testDefaultAppearanceSnapshot()
             try testExerciseLibrary()
             try testThreeDigitDisplay()
+            try testUpcomingSetCountdown()
             try testStageTiming()
             try testCounting(sets: 3, reps: 3)
             try testCounting(sets: 2, reps: 1)
@@ -163,6 +164,34 @@ struct HealthTimerRegressionTests {
     }
 
     @MainActor
+    private static func testUpcomingSetCountdown() throws {
+        var now = 0.0
+        let session = FlipCountSession(now: { now })
+        defer { session.reset() }
+        let plan = ExerciseTemplate(name: "测试", stages: [ExerciseStage(name: "动作", seconds: 1)],
+                                    repsPerSet: 1, totalSets: 4, preparationSeconds: 2, restSeconds: 4)
+        try expect(session.upcomingSet == nil, "Idle must not show a countdown")
+        session.start(plan)
+        for set in 1...plan.totalSets {
+            let duration = Double(set == 1 ? plan.preparationSeconds : plan.restSeconds)
+            try expect(session.upcomingSet == set && session.remaining == duration,
+                       "Countdown must introduce set \(set) with the correct duration")
+            now += duration / 2
+            session.tick()
+            try expect(session.upcomingSet == set && session.countdownProgress == 0.5,
+                       "Preparation and rest must both show progress for the upcoming set")
+            now += duration / 2
+            session.tick()
+            try expect(session.upcomingSet == nil && session.phase == .counting && session.currentSet == set,
+                       "Countdown must switch to the announced set")
+            now += plan.setDuration
+            session.tick()
+        }
+        try expect(session.phase == .finished && session.upcomingSet == nil, "No countdown after the last set")
+        print("PASS shared countdown introduces sets 1 through 4 and skips the final rest")
+    }
+
+    @MainActor
     private static func testStageTiming() throws {
         var now = 0.0
         let session = FlipCountSession(now: { now })
@@ -182,7 +211,7 @@ struct HealthTimerRegressionTests {
         advance(1)
         session.pause()
         advance(10)
-        try expect(session.phase == .preparing && session.restProgress == 0.5, "Pause during preparation")
+        try expect(session.phase == .preparing && session.countdownProgress == 0.5, "Pause during preparation")
         session.resume()
         advance(1)
         try expect(session.currentRep == 1 && session.stageIndex == 0 && session.remaining == 3,

@@ -32,13 +32,21 @@ final class FlipCountSession {
     var isActive: Bool { phase != .idle && phase != .finished }
     var displayString: String { String(format: "%03d", currentRep) }
 
+    var upcomingSet: Int? {
+        switch phase {
+        case .preparing: 1
+        case .resting: currentSet + 1
+        case .idle, .counting, .finished: nil
+        }
+    }
+
     var stageProgress: Double {
         guard phase == .counting, let exercise else { return 0 }
         return 1 - remaining / exercise.stages[stageIndex].seconds
     }
 
-    var restProgress: Double {
-        guard let exercise, phase == .preparing || phase == .resting else { return 0 }
+    var countdownProgress: Double {
+        guard let exercise, upcomingSet != nil else { return 0 }
         let duration = phase == .preparing ? exercise.preparationSeconds : exercise.restSeconds
         return remaining / Double(duration)
     }
