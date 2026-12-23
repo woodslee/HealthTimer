@@ -11,7 +11,7 @@ extension FlipDisplaySettings {
         return 0.299 * rgb.red + 0.587 * rgb.green + 0.114 * rgb.blue
     }
 
-    // 分栏后保留足够大的数字区域，同时沿用原字号设置的调节范围。
+    // 计数器在较小的字号设置下也要保证翻页数字便于远距离阅读。
     var counterDisplay: Self {
         var result = self
         result.fontSize = ClockLayout.fontSizeRange.upperBound * 0.7 + fontSize * 0.3
@@ -38,50 +38,23 @@ struct ExerciseReadout: View {
     let appearance: FlipDisplaySettings
 
     private var stage: ExerciseStage { exercise.stages[session.stageIndex] }
-    private var counting: Bool { session.phase == .counting }
 
     var body: some View {
+        let digits = session.displayString
         VStack(spacing: 14) {
-            GeometryReader { geo in
-                HStack(spacing: geo.size.width * 0.045) {
-                    FlipNumberDisplayView(
-                        displayString: exercise.displayString(for: session.currentRep),
-                        settings: appearance.counterDisplay,
-                        digitCount: exercise.digitCount
-                    )
-                    .frame(width: geo.size.width * 0.5)
-                    .id(session.phase)
-                    .accessibilityElement(children: .ignore)
-                    .accessibilityLabel("第 \(session.currentRep) 次")
+            FlipNumberDisplayView(
+                displayString: digits,
+                settings: appearance.counterDisplay,
+                digitCount: digits.count
+            )
+            .id(session.phase)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("第 \(session.currentRep) 次")
 
-                    stageInfo(size: geo.size)
-                }
-            }
             stageTimeline
         }
         .foregroundStyle(appearance.foregroundColor)
         .background(appearance.backgroundColor)
-    }
-
-    private func stageInfo(size: CGSize) -> some View {
-        let font = min(size.width * 0.09, size.height * 0.32)
-        let seconds = counting ? ceil(session.remaining * 2) / 2 : stage.seconds
-        return VStack(alignment: .leading, spacing: min(10, size.height * 0.055)) {
-            Text(stage.name)
-                .font(.system(size: font, weight: .bold))
-                .minimumScaleFactor(0.45)
-                .help(stage.name)
-            Text(counting ? "剩余 \(seconds.secondsLabel)" : "时长 \(seconds.secondsLabel)")
-                .font(.system(size: max(15, font * 0.52), weight: .semibold, design: .rounded))
-                .foregroundStyle(appearance.counterAccent)
-                .monospacedDigit()
-            Text(counting ? session.nextCue : "每次 \(exercise.repDuration.secondsLabel) · 共 \(exercise.totalSets) 组")
-                .font(.system(size: max(12, font * 0.36), weight: .medium))
-                .opacity(0.8)
-        }
-        .lineLimit(1)
-        .minimumScaleFactor(0.7)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
     }
 
     private var stageTimeline: some View {
@@ -101,7 +74,14 @@ struct ExerciseReadout: View {
                     }
                 }
                 .fixedSize()
-                Text("阶段 \(session.stageIndex + 1) / \(exercise.stages.count)  ·  每次 \(exercise.repDuration.secondsLabel)")
+                HStack(spacing: 10) {
+                    Text("\(stage.name) \(stage.seconds.secondsLabel)")
+                        .bold()
+                        .foregroundStyle(appearance.counterAccent)
+                        .help(stage.name)
+                    Text("阶段 \(session.stageIndex + 1) / \(exercise.stages.count)")
+                        .fixedSize()
+                }
             }
             .font(.callout)
             .monospacedDigit()
@@ -137,7 +117,7 @@ private struct StageProgressBar: View {
                 x += width + gap
             }
         }
-        .accessibilityLabel("第 \(index + 1) 个阶段")
+        .accessibilityLabel("第 \(index + 1) 个阶段，\(stages[index].name)")
         .accessibilityValue(progress.formatted(.percent))
     }
 }

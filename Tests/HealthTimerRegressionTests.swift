@@ -13,6 +13,7 @@ struct HealthTimerRegressionTests {
             try testAppearanceIsolation()
             try testDefaultAppearanceSnapshot()
             try testExerciseLibrary()
+            try testThreeDigitDisplay()
             try testStageTiming()
             try testCounting(sets: 3, reps: 3)
             try testCounting(sets: 2, reps: 1)
@@ -141,6 +142,27 @@ struct HealthTimerRegressionTests {
     }
 
     @MainActor
+    private static func testThreeDigitDisplay() throws {
+        var now = 0.0
+        let session = FlipCountSession(now: { now })
+        defer { session.reset() }
+        try expect(session.displayString == "000", "Idle counter must show 000")
+        for target in [1, 10, 25, 100, 999] {
+            let plan = ExerciseTemplate(name: "普通计数", stages: [ExerciseStage(name: "动作", seconds: 1)],
+                                        repsPerSet: target, totalSets: 1, preparationSeconds: 0)
+            session.start(plan)
+            try expect(session.displayString == "001", "All set sizes must start at 001")
+            now += Double(target - 1)
+            session.tick()
+            try expect(session.displayString.count == 3 && Int(session.displayString) == target,
+                       "The last repetition must show the target in three digits")
+            session.reset()
+            try expect(session.displayString == "000", "Reset must restore 000")
+        }
+        print("PASS fixed three-digit display from 000 to 999")
+    }
+
+    @MainActor
     private static func testStageTiming() throws {
         var now = 0.0
         let session = FlipCountSession(now: { now })
@@ -155,10 +177,7 @@ struct HealthTimerRegressionTests {
             session.tick()
         }
         session.start(plan)
-        try expect(plan.displayString(for: 1) == "01", "Use two digits for ordinary sets")
         plan.repsPerSet = 999
-        try expect(plan.displayString(for: 1) == "001" && plan.displayString(for: 999) == "999",
-                   "Reserve three digits for long sets")
         try expect(session.exercise?.repsPerSet == 2, "Editing a template must not change a running session")
         advance(1)
         session.pause()
@@ -168,7 +187,7 @@ struct HealthTimerRegressionTests {
         advance(1)
         try expect(session.currentRep == 1 && session.stageIndex == 0 && session.remaining == 3,
                    "First stage after preparation")
-        try expect(session.nextCue.contains("停留"), "Show the next stage before switching")
+        try expect(session.displayString == "001" && session.stageProgress == 0, "First stage begins at zero progress")
         advance(3)
         try expect(session.stageIndex == 1 && session.remaining == 0.5 && session.currentRep == 1,
                    "Changing stage must not change the count")
@@ -184,7 +203,8 @@ struct HealthTimerRegressionTests {
         try expect(session.currentRep == 2 && session.stageIndex == 0, "Advance only after the last stage")
         advance(5.25)
         try expect(session.stageIndex == 2 && session.remaining == 0.25, "Keep the final stage visible")
-        try expect(session.nextCue.contains("休息"), "Last stage should cue the upcoming rest")
+        try expect(session.displayString == "002" && session.stageProgress == 0.875,
+                   "Stage progress should advance without flipping the rep")
         advance(0.25)
         try expect(session.phase == .resting && session.remaining == 4, "Rest only after a full set")
         session.pause()
@@ -194,7 +214,8 @@ struct HealthTimerRegressionTests {
         try expect(session.currentSet == 2 && session.currentRep == 1 && session.stageIndex == 0,
                    "Next set starts on the first stage")
         advance(10.75)
-        try expect(session.nextCue.contains("完成"), "Last set must cue completion instead of rest")
+        try expect(session.phase == .counting && session.displayString == "002",
+                   "Final repetition stays visible through its last stage")
         advance(0.25)
         try expect(session.phase == .finished && session.currentRep == 2, "No rest after the final rep")
         plan.preparationSeconds = 0
@@ -239,7 +260,7 @@ struct HealthTimerRegressionTests {
                 if session.phase == .counting && previous == nil {
                     try expect(session.currentRep >= 1 && session.currentRep <= reps, "Count must stay in 1...target")
                     try expect(session.stageIndex == 0, "Ordinary counting must keep a single stage")
-                    try expect(Int(exercise.displayString(for: session.currentRep)) == session.currentRep,
+                    try expect(Int(session.displayString) == session.currentRep,
                                "Counting display must match the rep")
                     seen[session.currentSet, default: []].append(session.currentRep)
                     previous = (session.currentSet, session.currentRep, now)

@@ -31,11 +31,6 @@ struct ExerciseTemplate: Codable, Identifiable, Equatable {
 
     var repDuration: Double { stages.reduce(0) { $0 + $1.seconds } }
     var setDuration: Double { Double(repsPerSet) * repDuration }
-    var digitCount: Int { repsPerSet >= 100 ? 3 : 2 }
-
-    func displayString(for rep: Int) -> String {
-        String(format: "%0*d", digitCount, rep)
-    }
 
     var isValid: Bool {
         !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty

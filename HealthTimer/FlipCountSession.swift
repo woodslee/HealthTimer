@@ -30,6 +30,7 @@ final class FlipCountSession {
     }
 
     var isActive: Bool { phase != .idle && phase != .finished }
+    var displayString: String { String(format: "%03d", currentRep) }
 
     var stageProgress: Double {
         guard phase == .counting, let exercise else { return 0 }
@@ -40,18 +41,6 @@ final class FlipCountSession {
         guard let exercise, phase == .preparing || phase == .resting else { return 0 }
         let duration = phase == .preparing ? exercise.preparationSeconds : exercise.restSeconds
         return remaining / Double(duration)
-    }
-
-    var nextCue: String {
-        guard let exercise, phase == .counting else { return "" }
-        if stageIndex + 1 < exercise.stages.count {
-            return "接下来  \(exercise.stages[stageIndex + 1].name)"
-        }
-        if currentRep < exercise.repsPerSet {
-            return "下一次  \(exercise.stages[0].name)"
-        }
-        if currentSet == exercise.totalSets { return "接下来  训练完成" }
-        return exercise.restSeconds > 0 ? "接下来  组间休息" : "接下来  第 \(currentSet + 1) 组"
     }
 
     func start(_ exercise: ExerciseTemplate) {
