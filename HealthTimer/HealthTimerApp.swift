@@ -9,6 +9,9 @@ import SwiftUI
 
 @main
 struct HealthTimerApp: App {
+    // 首次打开计数器时才迁移旧设置，各窗口共享动作模板。
+    private static let counterSettings = FlipCountSettings()
+
     var body: some Scene {
         WindowGroup("功能", id: "launcher") {
             LauncherView()
@@ -22,9 +25,9 @@ struct HealthTimerApp: App {
         .windowResizability(.automatic)
 
         WindowGroup("计数器", id: "counter") {
-            FlipCountView()
+            FlipCountView(settings: Self.counterSettings)
         }
-        .defaultSize(width: 560, height: 280)
+        .defaultSize(width: 560, height: 320)
         .windowResizability(.automatic)
     }
 }

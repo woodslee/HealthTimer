@@ -4,163 +4,152 @@
 //
 
 import Foundation
+import Observation
 
 @MainActor
 @Observable
 final class FlipCountSession {
-    enum Phase: Equatable {
-        case idle
-        /// 开始前的准备倒计时
-        case preparing
-        case counting
-        /// 组间休息倒计时
-        case resting
-        case finished
-    }
+    enum Phase { case idle, preparing, counting, resting, finished }
 
+    // 开始时保留动作快照，防止其他窗口修改模板时改变本轮训练。
+    private(set) var exercise: ExerciseTemplate?
     private(set) var phase: Phase = .idle
     private(set) var currentSet = 1
     private(set) var currentRep = 0
-    private(set) var restRemaining = 0
-    private(set) var restTotalSeconds = 0
-    /// 圆环进度 1 → 0，每 tick 更新以驱动 UI 刷新
-    private(set) var restProgress: Double = 0
-    /// 圆环中间秒数
-    private(set) var restDisplaySeconds: Int = 0
+    private(set) var stageIndex = 0
+    private(set) var remaining: TimeInterval = 0
+    private(set) var isPaused = false
 
-    private var timer: Timer?
-    private var repDeadline: Date?
-    private var restDeadline: Date?
+    private let now: () -> TimeInterval
+    @ObservationIgnored private var startedAt: TimeInterval = 0
+    @ObservationIgnored private var pausedAt: TimeInterval = 0
+    @ObservationIgnored private var ticker: Task<Void, Never>?
 
-    /// 是否处于准备或组间休息倒计时（显示圆环）
-    var isInCountdown: Bool {
-        phase == .preparing || phase == .resting
+    init(now: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }) {
+        self.now = now
     }
 
-    var displayValue: Int {
-        switch phase {
-        case .preparing, .resting: restDisplaySeconds
-        default: currentRep
+    var isActive: Bool { phase != .idle && phase != .finished }
+
+    var stageProgress: Double {
+        guard phase == .counting, let exercise else { return 0 }
+        return 1 - remaining / exercise.stages[stageIndex].seconds
+    }
+
+    var restProgress: Double {
+        guard let exercise, phase == .preparing || phase == .resting else { return 0 }
+        let duration = phase == .preparing ? exercise.preparationSeconds : exercise.restSeconds
+        return remaining / Double(duration)
+    }
+
+    var nextCue: String {
+        guard let exercise, phase == .counting else { return "" }
+        if stageIndex + 1 < exercise.stages.count {
+            return "接下来  \(exercise.stages[stageIndex + 1].name)"
         }
+        if currentRep < exercise.repsPerSet {
+            return "下一次  \(exercise.stages[0].name)"
+        }
+        if currentSet == exercise.totalSets { return "接下来  训练完成" }
+        return exercise.restSeconds > 0 ? "接下来  组间休息" : "接下来  第 \(currentSet + 1) 组"
     }
 
-    var displayString: String {
-        String(format: "%03d", displayValue)
-    }
-
-    func start(settings: FlipCountSettings) {
-        stopTimer()
-        currentSet = 1
-        currentRep = 0
-        beginCountdown(totalSeconds: settings.restSeconds, phase: .preparing)
-        startTimer(settings: settings)
+    func start(_ exercise: ExerciseTemplate) {
+        guard exercise.isValid else { return }
+        reset()
+        self.exercise = exercise
+        startedAt = now()
+        update(elapsed: 0)
+        startTicker()
     }
 
     func pause() {
-        stopTimer()
-        if phase == .counting || phase == .resting || phase == .preparing {
-            phase = .idle
-        }
+        guard isActive, !isPaused else { return }
+        pausedAt = now()
+        update(elapsed: pausedAt - startedAt)
+        ticker?.cancel()
+        isPaused = isActive
+    }
+
+    func resume() {
+        guard isPaused else { return }
+        startedAt += now() - pausedAt
+        isPaused = false
+        startTicker()
     }
 
     func reset() {
-        stopTimer()
+        ticker?.cancel()
+        ticker = nil
+        exercise = nil
         phase = .idle
+        isPaused = false
         currentSet = 1
         currentRep = 0
-        restRemaining = 0
-        restTotalSeconds = 0
-        restProgress = 0
-        restDisplaySeconds = 0
-        restDeadline = nil
-        repDeadline = nil
+        stageIndex = 0
+        remaining = 0
     }
 
-    private func startTimer(settings: FlipCountSettings) {
-        let timer = Timer(timeInterval: 0.05, repeats: true) { [weak self] _ in
-            Task { @MainActor [weak self] in
-                self?.tick(settings: settings)
+    private func startTicker() {
+        ticker = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(16))
+                guard !Task.isCancelled, let self else { return }
+                self.tick()
             }
         }
-        RunLoop.main.add(timer, forMode: .common)
-        self.timer = timer
     }
 
-    private func stopTimer() {
-        timer?.invalidate()
-        timer = nil
+    func tick() {
+        guard isActive, !isPaused else { return }
+        update(elapsed: now() - startedAt)
     }
 
-    private func beginCountdown(totalSeconds: Int, phase: Phase) {
-        restTotalSeconds = totalSeconds
-        restDeadline = Date().addingTimeInterval(TimeInterval(totalSeconds))
-        self.phase = phase
-        repDeadline = nil
-        updateRestState()
-    }
-
-    private func clearCountdown() {
-        restDeadline = nil
-        restTotalSeconds = 0
-        restProgress = 0
-        restDisplaySeconds = 0
-        restRemaining = 0
-    }
-
-    private func updateRestState() {
-        guard isInCountdown, restTotalSeconds > 0, let deadline = restDeadline else {
-            restProgress = 0
-            restDisplaySeconds = 0
-            restRemaining = 0
+    // 用单调时钟的累计时间定位组、次和阶段，刷新延迟不会逐段累积。
+    private func update(elapsed: TimeInterval) {
+        guard let exercise else { return }
+        let workTime = elapsed - Double(exercise.preparationSeconds)
+        if workTime < 0 {
+            phase = .preparing
+            remaining = -workTime
             return
         }
 
-        let remaining = max(0, deadline.timeIntervalSinceNow)
-        restProgress = remaining / Double(restTotalSeconds)
-        restDisplaySeconds = max(0, Int(ceil(remaining)))
-        restRemaining = restDisplaySeconds
-    }
+        let repDuration = exercise.repDuration
+        let setDuration = repDuration * Double(exercise.repsPerSet)
+        let block = setDuration + Double(exercise.restSeconds)
+        let set = Int(workTime / block) + 1
+        let withinSet = workTime.truncatingRemainder(dividingBy: block)
 
-    private func finishCountdown(settings: FlipCountSettings) {
-        clearCountdown()
-        // 每组从 1 开始，每个次数（包括最后一次）都完整显示一个间隔。
-        currentRep = 1
+        if set > exercise.totalSets || (set == exercise.totalSets && withinSet >= setDuration) {
+            phase = .finished
+            currentSet = exercise.totalSets
+            currentRep = exercise.repsPerSet
+            stageIndex = exercise.stages.count - 1
+            remaining = 0
+            ticker?.cancel()
+            return
+        }
+
+        currentSet = set
+        if withinSet >= setDuration {
+            phase = .resting
+            currentRep = exercise.repsPerSet
+            stageIndex = exercise.stages.count - 1
+            remaining = block - withinSet
+            return
+        }
+
         phase = .counting
-        repDeadline = Date().addingTimeInterval(settings.countInterval)
-    }
-
-    private func tick(settings: FlipCountSettings) {
-        switch phase {
-        case .counting:
-            guard let repDeadline, Date() >= repDeadline else { return }
-
-            if currentRep >= settings.repsPerSet {
-                self.repDeadline = nil
-                if currentSet >= settings.totalSets {
-                    phase = .finished
-                    stopTimer()
-                } else {
-                    beginCountdown(totalSeconds: settings.restSeconds, phase: .resting)
-                }
-            } else {
-                currentRep += 1
-                self.repDeadline = Date().addingTimeInterval(settings.countInterval)
+        currentRep = Int(withinSet / repDuration) + 1
+        var withinRep = withinSet.truncatingRemainder(dividingBy: repDuration)
+        for (index, stage) in exercise.stages.enumerated() {
+            if withinRep < stage.seconds {
+                stageIndex = index
+                remaining = stage.seconds - withinRep
+                return
             }
-
-        case .preparing:
-            updateRestState()
-            guard restProgress <= 0 else { return }
-            // 准备结束：进入第 1 组，不增加组号
-            finishCountdown(settings: settings)
-
-        case .resting:
-            updateRestState()
-            guard restProgress <= 0 else { return }
-            currentSet += 1
-            finishCountdown(settings: settings)
-
-        default:
-            break
+            withinRep -= stage.seconds
         }
     }
 }

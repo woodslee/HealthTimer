@@ -9,6 +9,7 @@ struct FlipDisplaySettings {
     var backgroundColor: Color
     var foregroundColor: Color
     var fontSize: CGFloat
+    var cardColor = Color(white: 0.14)
 
     init(from settings: FlipClockSettings) {
         backgroundColor = settings.backgroundColor
@@ -24,8 +25,6 @@ struct FlipNumberDisplayView: View {
     var colonCount: Int
     /// 为 true 时，整串最后一个数字不翻页（用于时钟秒个位）
     var animateLastDigit: Bool
-
-    private var cardColor: Color { Color(white: 0.14) }
 
     private var lastDigitIndex: Int? {
         guard !animateLastDigit else { return nil }
@@ -77,14 +76,14 @@ struct FlipNumberDisplayView: View {
                     if char == ":" {
                         FlipColonView(
                             foreground: settings.foregroundColor,
-                            cardColor: cardColor
+                            cardColor: settings.cardColor
                         )
                         .frame(height: digitHeight)
                     } else {
                         FlipDigitView(
                             character: char,
                             foreground: settings.foregroundColor,
-                            cardColor: cardColor,
+                            cardColor: settings.cardColor,
                             animatesFlip: animateLastDigit || index != lastDigitIndex
                         )
                         .frame(height: digitHeight)

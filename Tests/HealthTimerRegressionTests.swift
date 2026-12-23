@@ -12,6 +12,8 @@ struct HealthTimerRegressionTests {
         do {
             try testAppearanceIsolation()
             try testDefaultAppearanceSnapshot()
+            try testExerciseLibrary()
+            try testStageTiming()
             try testCounting(sets: 3, reps: 3)
             try testCounting(sets: 2, reps: 1)
             try testCounting(sets: 1, reps: 10)
@@ -59,10 +61,12 @@ struct HealthTimerRegressionTests {
             counter.appearance.fontSize = 220
             counter.appearance.backgroundColor = .red
             counter.appearance.foregroundColor = .white
-            counter.repsPerSet = 12
-            counter.totalSets = 4
-            counter.restSeconds = 20
-            counter.countInterval = 1.5
+            var edited = counter.selected
+            edited.repsPerSet = 12
+            edited.totalSets = 4
+            edited.restSeconds = 20
+            edited.stages[0].seconds = 1.5
+            counter.save(edited)
 
             let reloadedClock = FlipClockSettings(defaults: defaults)
             try expect(reloadedClock.fontSize == 300, "Counter font must not overwrite the clock")
@@ -76,9 +80,7 @@ struct HealthTimerRegressionTests {
             try expect(reloadedCounter.appearance.fontSize == 220, "Clock font must not overwrite the counter on reopening")
             try expect(sameColor(reloadedCounter.appearance.backgroundColor, .red), "Clock background must not overwrite the counter")
             try expect(sameColor(reloadedCounter.appearance.foregroundColor, .white), "Clock foreground must not overwrite the counter")
-            try expect(reloadedCounter.repsPerSet == 12 && reloadedCounter.totalSets == 4
-                && reloadedCounter.restSeconds == 20 && reloadedCounter.countInterval == 1.5,
-                "Training parameters must still persist")
+            try expect(reloadedCounter.selected == edited, "Training parameters must still persist")
         }
         print("PASS appearance migration, isolation in both directions, and reopening")
     }
@@ -100,17 +102,125 @@ struct HealthTimerRegressionTests {
     }
 
     @MainActor
+    private static func testExerciseLibrary() throws {
+        try withDefaults { defaults in
+            defaults.set(2.5, forKey: "count.countInterval")
+            defaults.set(14, forKey: "count.repsPerSet")
+            defaults.set(4, forKey: "count.totalSets")
+            defaults.set(19, forKey: "count.restSeconds")
+            let settings = FlipCountSettings(defaults: defaults)
+            let basic = settings.selected
+            try expect(basic.name == "普通计数" && basic.stages.count == 1 && basic.repDuration == 2.5,
+                       "Legacy timing must become a single-stage exercise")
+            try expect(basic.repsPerSet == 14 && basic.totalSets == 4 && basic.preparationSeconds == 19
+                       && basic.restSeconds == 19, "Legacy parameters must migrate")
+            var custom = ExerciseTemplate.newExercise()
+            custom.name = "自定义"
+            custom.stages.append(ExerciseStage(name: "停留", seconds: 0.5))
+            custom.stages.swapAt(0, 1)
+            custom.preparationSeconds = 0
+            custom.restSeconds = 0
+            settings.save(custom)
+            let reloaded = FlipCountSettings(defaults: defaults)
+            try expect(reloaded.selected == custom, "Stage order, timing and selection must persist")
+            var invalid = custom
+            invalid.stages[0].seconds = 0.25
+            reloaded.save(invalid)
+            invalid.stages.removeAll()
+            reloaded.save(invalid)
+            try expect(reloaded.selected == custom, "Invalid drafts must not replace the saved plan")
+            reloaded.select(basic.id)
+            reloaded.delete(custom.id)
+            let reopened = FlipCountSettings(defaults: defaults)
+            try expect(reopened.selected == basic && !reopened.exercises.contains(custom),
+                       "Saving another template must preserve the original")
+            for exercise in reopened.exercises { reopened.delete(exercise.id) }
+            try expect(reopened.exercises.count == 1 && reopened.selected.isValid, "Keep one valid exercise")
+        }
+        print("PASS legacy timing migration, template validation, editing, selection and deletion")
+    }
+
+    @MainActor
+    private static func testStageTiming() throws {
+        var now = 0.0
+        let session = FlipCountSession(now: { now })
+        defer { session.reset() }
+        var plan = ExerciseTemplate(name: "深蹲", stages: [
+            ExerciseStage(name: "下蹲", seconds: 3),
+            ExerciseStage(name: "停留", seconds: 0.5),
+            ExerciseStage(name: "起身", seconds: 2),
+        ], repsPerSet: 2, totalSets: 2, preparationSeconds: 2, restSeconds: 4)
+        func advance(_ seconds: Double) {
+            now += seconds
+            session.tick()
+        }
+        session.start(plan)
+        try expect(plan.displayString(for: 1) == "01", "Use two digits for ordinary sets")
+        plan.repsPerSet = 999
+        try expect(plan.displayString(for: 1) == "001" && plan.displayString(for: 999) == "999",
+                   "Reserve three digits for long sets")
+        try expect(session.exercise?.repsPerSet == 2, "Editing a template must not change a running session")
+        advance(1)
+        session.pause()
+        advance(10)
+        try expect(session.phase == .preparing && session.restProgress == 0.5, "Pause during preparation")
+        session.resume()
+        advance(1)
+        try expect(session.currentRep == 1 && session.stageIndex == 0 && session.remaining == 3,
+                   "First stage after preparation")
+        try expect(session.nextCue.contains("停留"), "Show the next stage before switching")
+        advance(3)
+        try expect(session.stageIndex == 1 && session.remaining == 0.5 && session.currentRep == 1,
+                   "Changing stage must not change the count")
+        advance(0.25)
+        session.pause()
+        advance(20)
+        try expect(session.isPaused && session.remaining == 0.25 && session.stageProgress == 0.5,
+                   "Pausing must freeze partial stages")
+        session.resume()
+        advance(0.25)
+        try expect(session.stageIndex == 2 && session.remaining == 2, "Resume in the middle of a rep")
+        advance(2)
+        try expect(session.currentRep == 2 && session.stageIndex == 0, "Advance only after the last stage")
+        advance(5.25)
+        try expect(session.stageIndex == 2 && session.remaining == 0.25, "Keep the final stage visible")
+        try expect(session.nextCue.contains("休息"), "Last stage should cue the upcoming rest")
+        advance(0.25)
+        try expect(session.phase == .resting && session.remaining == 4, "Rest only after a full set")
+        session.pause()
+        advance(5)
+        session.resume()
+        advance(4)
+        try expect(session.currentSet == 2 && session.currentRep == 1 && session.stageIndex == 0,
+                   "Next set starts on the first stage")
+        advance(10.75)
+        try expect(session.nextCue.contains("完成"), "Last set must cue completion instead of rest")
+        advance(0.25)
+        try expect(session.phase == .finished && session.currentRep == 2, "No rest after the final rep")
+        plan.preparationSeconds = 0
+        plan.restSeconds = 0
+        plan.repsPerSet = 1
+        session.start(plan)
+        try expect(session.phase == .counting && session.currentRep == 1, "Skip zero preparation")
+        advance(5.5)
+        try expect(session.currentSet == 2 && session.remaining == 3, "Skip zero rest")
+        advance(5.5)
+        try expect(session.phase == .finished, "Finish a no-rest session")
+        print("PASS unequal stages, fractional durations, pause/resume, zero preparation and zero rest")
+    }
+
+    @MainActor
     private static func testCounting(sets: Int, reps: Int) throws {
         try withDefaults { defaults in
-            let settings = FlipCountSettings(defaults: defaults)
-            settings.totalSets = sets
-            settings.repsPerSet = reps
-            settings.countInterval = 0.5
-            settings.restSeconds = 1
+            defaults.set(0.5, forKey: "count.countInterval")
+            defaults.set(1, forKey: "count.restSeconds")
+            var exercise = FlipCountSettings(defaults: defaults).selected
+            exercise.totalSets = sets
+            exercise.repsPerSet = reps
 
             let session = FlipCountSession()
             defer { session.reset() }
-            session.start(settings: settings)
+            session.start(exercise)
 
             var seen: [Int: [Int]] = [:]
             var previous: (set: Int, rep: Int, since: Date)?
@@ -122,13 +232,15 @@ struct HealthTimerRegressionTests {
                     && previous?.set == session.currentSet && previous?.rep == session.currentRep
 
                 if let last = previous, !isSameRep {
-                    try expect(now.timeIntervalSince(last.since) >= settings.countInterval - 0.025,
+                    try expect(now.timeIntervalSince(last.since) >= exercise.repDuration - 0.025,
                         "Set \(last.set), rep \(last.rep) was hidden before its full interval")
                     previous = nil
                 }
                 if session.phase == .counting && previous == nil {
                     try expect(session.currentRep >= 1 && session.currentRep <= reps, "Count must stay in 1...target")
-                    try expect(session.displayValue == session.currentRep, "Counting display must match the rep")
+                    try expect(session.stageIndex == 0, "Ordinary counting must keep a single stage")
+                    try expect(Int(exercise.displayString(for: session.currentRep)) == session.currentRep,
+                               "Counting display must match the rep")
                     seen[session.currentSet, default: []].append(session.currentRep)
                     previous = (session.currentSet, session.currentRep, now)
                 }
@@ -148,12 +260,12 @@ struct HealthTimerRegressionTests {
     @MainActor
     private static func testResetStopsCounting() throws {
         try withDefaults { defaults in
+            defaults.set(0.5, forKey: "count.countInterval")
+            defaults.set(1, forKey: "count.restSeconds")
             let settings = FlipCountSettings(defaults: defaults)
-            settings.restSeconds = 1
-            settings.countInterval = 0.5
             let session = FlipCountSession()
             defer { session.reset() }
-            session.start(settings: settings)
+            session.start(settings.selected)
             let timeout = Date().addingTimeInterval(3)
             while session.phase != .counting && Date() < timeout {
                 RunLoop.main.run(until: Date().addingTimeInterval(0.005))
