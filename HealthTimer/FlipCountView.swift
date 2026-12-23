@@ -16,11 +16,13 @@ struct FlipCountView: View {
     var body: some View {
         VStack(spacing: 0) {
             VStack(spacing: 12) {
-                header
+                if session.phase != .preparing { header }
                 Group {
                     switch session.phase {
-                    case .preparing, .resting:
-                        countdown
+                    case .preparing:
+                        preparationCountdown
+                    case .resting:
+                        restCountdown
                     case .finished:
                         completion
                     case .idle, .counting:
@@ -97,25 +99,50 @@ struct FlipCountView: View {
         .help("切换或新建动作")
     }
 
-    private var countdown: some View {
-        let preparing = session.phase == .preparing
-        return GeometryReader { geo in
+    private var countdownSeconds: Int { Int(ceil(session.remaining)) }
+
+    private func countdownRing(diameter: CGFloat) -> some View {
+        RestCountdownRingView(
+            seconds: countdownSeconds,
+            progress: session.restProgress,
+            diameter: diameter,
+            foregroundColor: appearance.foregroundColor,
+            trackColor: appearance.foregroundColor.opacity(0.22)
+        )
+    }
+
+    private var preparationCountdown: some View {
+        GeometryReader { geo in
+            // 为圆环上下的两行文字和间距预留高度。
+            let diameter = ClockLayout.restRingDiameter(
+                in: CGSize(width: geo.size.width, height: geo.size.height / 1.5),
+                fontSize: appearance.counterDisplay.fontSize
+            )
+            VStack(spacing: diameter * 0.1) {
+                Text("准备")
+                    .font(.system(size: max(16, diameter * 0.12), weight: .medium))
+                    .opacity(0.7)
+                countdownRing(diameter: diameter)
+                Text("即将开始第 1 / \(exercise.totalSets) 组")
+                    .font(.system(size: max(13, diameter * 0.08), weight: .semibold))
+                    .opacity(0.6)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+
+    private var restCountdown: some View {
+        GeometryReader { geo in
             let diameter = ClockLayout.restRingDiameter(
                 in: CGSize(width: geo.size.width * 0.45, height: geo.size.height - 16),
                 fontSize: appearance.counterDisplay.fontSize
             )
             HStack(spacing: geo.size.width * 0.07) {
-                RestCountdownRingView(
-                    seconds: Int(ceil(session.remaining)),
-                    progress: session.restProgress,
-                    diameter: diameter,
-                    foregroundColor: appearance.foregroundColor,
-                    trackColor: appearance.foregroundColor.opacity(0.22)
-                )
+                countdownRing(diameter: diameter)
                 VStack(alignment: .leading, spacing: 10) {
-                    Text(preparing ? "准备" : "组间休息")
+                    Text("组间休息")
                         .font(.system(size: min(44, geo.size.width * 0.09), weight: .semibold))
-                    Text(preparing ? "即将开始  \(exercise.stages[0].name)" : "下一组  \(session.currentSet + 1) / \(exercise.totalSets)")
+                    Text("下一组  \(session.currentSet + 1) / \(exercise.totalSets)")
                         .font(.title3)
                         .opacity(0.8)
                 }
@@ -139,8 +166,15 @@ struct FlipCountView: View {
 
     private var controlBar: some View {
         HStack(spacing: 12) {
-            Button("动作设置", systemImage: "slider.horizontal.3", action: editExercise)
-                .buttonStyle(.plain)
+            if session.phase == .preparing {
+                Text("准备开始 · \(countdownSeconds) 秒")
+                    .font(.subheadline)
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+            } else {
+                Button("动作设置", systemImage: "slider.horizontal.3", action: editExercise)
+                    .buttonStyle(.plain)
+            }
             Spacer()
             if session.isPaused {
                 Text("已暂停").foregroundStyle(.secondary)
