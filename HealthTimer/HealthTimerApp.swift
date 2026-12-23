@@ -9,14 +9,13 @@ import SwiftUI
 
 @main
 struct HealthTimerApp: App {
-    // 首次打开计数器时才迁移旧设置，各窗口共享动作模板。
-    private static let counterSettings = FlipCountSettings()
+    @State private var settings = FlipCountSettings()
 
     var body: some Scene {
         WindowGroup("功能", id: "launcher") {
-            LauncherView()
+            LauncherView(settings: settings)
         }
-        .defaultSize(width: 480, height: 320)
+        .defaultSize(width: 520, height: settings.exercises.count > 4 ? 454 : 342)
 
         WindowGroup("计时器", id: "timer") {
             TimerContentView()
@@ -24,10 +23,28 @@ struct HealthTimerApp: App {
         .defaultSize(width: 560, height: 240)
         .windowResizability(.automatic)
 
-        WindowGroup("计数器", id: "counter") {
-            FlipCountView(settings: Self.counterSettings)
+        WindowGroup("训练", id: "exercise", for: UUID.self) { $id in
+            ExerciseWindow(settings: settings, id: id)
         }
         .defaultSize(width: 560, height: 320)
         .windowResizability(.automatic)
+        .commandsRemoved()
+    }
+}
+
+private struct ExerciseWindow: View {
+    let settings: FlipCountSettings
+    let id: UUID?
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        if let id, let exercise = settings.exercise(id: id) {
+            FlipCountView(settings: settings, template: exercise)
+                .id(id)
+                .navigationTitle(exercise.name)
+        } else {
+            // 关闭已删除动作的窗口，包括系统恢复的旧窗口。
+            Color.clear.onAppear { dismiss() }
+        }
     }
 }

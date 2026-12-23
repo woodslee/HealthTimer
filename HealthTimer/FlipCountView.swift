@@ -7,10 +7,11 @@ import SwiftUI
 
 struct FlipCountView: View {
     let settings: FlipCountSettings
+    let template: ExerciseTemplate
     @State var session = FlipCountSession()
     @State private var editing: ExerciseTemplate?
 
-    private var exercise: ExerciseTemplate { session.exercise ?? settings.selected }
+    private var exercise: ExerciseTemplate { session.exercise ?? template }
     private var appearance: FlipDisplaySettings { FlipDisplaySettings(from: settings.appearance) }
 
     var body: some View {
@@ -48,14 +49,10 @@ struct FlipCountView: View {
 
     private var header: some View {
         HStack(spacing: 12) {
-            if session.isActive {
-                Text(exercise.name)
-                    .font(.title3.weight(.semibold))
-                    .lineLimit(1)
-                    .help("\(exercise.name) · 重置后可切换动作")
-            } else {
-                exerciseMenu
-            }
+            Label(template.name, systemImage: template.icon.rawValue)
+                .font(.title3.weight(.semibold))
+                .lineLimit(1)
+                .help(template.name)
             Spacer(minLength: 0)
             Text("第 \(session.currentSet) / \(exercise.totalSets) 组  ·  每组 \(exercise.repsPerSet) 次")
                 .font(.headline)
@@ -64,36 +61,6 @@ struct FlipCountView: View {
                 .minimumScaleFactor(0.8)
                 .layoutPriority(1)
         }
-    }
-
-    private var exerciseMenu: some View {
-        Menu {
-            ForEach(settings.exercises) { template in
-                Button {
-                    session.reset()
-                    settings.select(template.id)
-                } label: {
-                    if exercise.id == template.id {
-                        Label(template.name, systemImage: "checkmark")
-                    } else {
-                        Text(template.name)
-                    }
-                }
-            }
-            Divider()
-            Button("新建动作…", systemImage: "plus") { editing = .newExercise() }
-        } label: {
-            HStack(spacing: 6) {
-                Text(exercise.name).font(.title3.weight(.semibold))
-                Image(systemName: "chevron.down").font(.caption.bold())
-            }
-            .foregroundStyle(appearance.foregroundColor)
-            .lineLimit(1)
-        }
-        .menuStyle(.button)
-        .buttonStyle(.plain)
-        .menuIndicator(.hidden)
-        .help("切换或新建动作")
     }
 
     private func countdown(for upcomingSet: Int) -> some View {
@@ -146,7 +113,7 @@ struct FlipCountView: View {
             Button {
                 if session.isPaused { session.resume() }
                 else if session.isActive { session.pause() }
-                else { session.start(exercise) }
+                else { session.start(template) }
             } label: {
                 Text(primaryActionTitle).frame(minWidth: 48)
             }
@@ -166,10 +133,10 @@ struct FlipCountView: View {
 
     private func editExercise() {
         session.pause()
-        editing = exercise
+        editing = template
     }
 }
 
 #Preview {
-    FlipCountView(settings: FlipCountSettings()).frame(width: 560, height: 320)
+    FlipCountView(settings: FlipCountSettings(), template: ExerciseTemplate.presets[0]).frame(width: 560, height: 320)
 }

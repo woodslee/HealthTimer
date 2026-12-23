@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import SwiftUI
 
@@ -13,6 +14,8 @@ struct HealthTimerRegressionTests {
             try testAppearanceIsolation()
             try testDefaultAppearanceSnapshot()
             try testExerciseLibrary()
+            try testLauncherMigrationAndOrdering()
+            try testIndependentWorkouts()
             try testThreeDigitDisplay()
             try testUpcomingSetCountdown()
             try testStageTiming()
@@ -63,7 +66,7 @@ struct HealthTimerRegressionTests {
             counter.appearance.fontSize = 220
             counter.appearance.backgroundColor = .red
             counter.appearance.foregroundColor = .white
-            var edited = counter.selected
+            var edited = counter.exercises[0]
             edited.repsPerSet = 12
             edited.totalSets = 4
             edited.restSeconds = 20
@@ -82,7 +85,7 @@ struct HealthTimerRegressionTests {
             try expect(reloadedCounter.appearance.fontSize == 220, "Clock font must not overwrite the counter on reopening")
             try expect(sameColor(reloadedCounter.appearance.backgroundColor, .red), "Clock background must not overwrite the counter")
             try expect(sameColor(reloadedCounter.appearance.foregroundColor, .white), "Clock foreground must not overwrite the counter")
-            try expect(reloadedCounter.selected == edited, "Training parameters must still persist")
+            try expect(reloadedCounter.exercise(id: edited.id) == edited, "Training parameters must still persist")
         }
         print("PASS appearance migration, isolation in both directions, and reopening")
     }
@@ -111,7 +114,7 @@ struct HealthTimerRegressionTests {
             defaults.set(4, forKey: "count.totalSets")
             defaults.set(19, forKey: "count.restSeconds")
             let settings = FlipCountSettings(defaults: defaults)
-            let basic = settings.selected
+            let basic = settings.exercises[0]
             try expect(basic.name == "普通计数" && basic.stages.count == 1 && basic.repDuration == 2.5,
                        "Legacy timing must become a single-stage exercise")
             try expect(basic.repsPerSet == 14 && basic.totalSets == 4 && basic.preparationSeconds == 19
@@ -124,22 +127,101 @@ struct HealthTimerRegressionTests {
             custom.restSeconds = 0
             settings.save(custom)
             let reloaded = FlipCountSettings(defaults: defaults)
-            try expect(reloaded.selected == custom, "Stage order, timing and selection must persist")
+            try expect(reloaded.exercise(id: custom.id) == custom, "Stage order and timing must persist")
             var invalid = custom
             invalid.stages[0].seconds = 0.25
             reloaded.save(invalid)
             invalid.stages.removeAll()
             reloaded.save(invalid)
-            try expect(reloaded.selected == custom, "Invalid drafts must not replace the saved plan")
-            reloaded.select(basic.id)
+            try expect(reloaded.exercise(id: custom.id) == custom, "Invalid drafts must not replace the saved plan")
             reloaded.delete(custom.id)
             let reopened = FlipCountSettings(defaults: defaults)
-            try expect(reopened.selected == basic && !reopened.exercises.contains(custom),
+            try expect(reopened.exercise(id: basic.id) == basic && reopened.exercise(id: custom.id) == nil,
                        "Saving another template must preserve the original")
             for exercise in reopened.exercises { reopened.delete(exercise.id) }
-            try expect(reopened.exercises.count == 1 && reopened.selected.isValid, "Keep one valid exercise")
+            let empty = FlipCountSettings(defaults: defaults)
+            try expect(empty.exercises.isEmpty, "An empty launcher must not restore deleted actions")
+            try expect(empty.save(custom) && empty.exercises == [custom], "Add after deleting the last action")
         }
-        print("PASS legacy timing migration, template validation, editing, selection and deletion")
+        print("PASS legacy timing migration, template validation, editing and empty library")
+    }
+
+    @MainActor
+    private static func testLauncherMigrationAndOrdering() throws {
+        struct OldLibrary: Codable {
+            let exercises: [ExerciseTemplate]
+            let selectedID: UUID
+        }
+        for icon in ExerciseIcon.allCases {
+            try expect(NSImage(systemSymbolName: icon.rawValue, accessibilityDescription: nil) != nil,
+                       "Missing system symbol \(icon.rawValue)")
+        }
+        try withDefaults { defaults in
+            let squat = ExerciseTemplate.presets[0]
+            let lift = ExerciseTemplate(name: "硬拉", stages: [ExerciseStage(name: "下放", seconds: 3),
+                                                              ExerciseStage(name: "起身", seconds: 2)],
+                                        repsPerSet: 25, totalSets: 4, preparationSeconds: 5, restSeconds: 45)
+            let old = try JSONEncoder().encode(OldLibrary(exercises: [squat, lift], selectedID: lift.id))
+            defaults.set(old, forKey: "count.library.v1")
+            let settings = FlipCountSettings(defaults: defaults)
+            try expect(settings.exercises.map(\.id) == [squat.id, lift.id], "Migrate every entry in saved order")
+            var migrated = lift
+            migrated.icon = .dumbbell
+            try expect(settings.exercise(id: lift.id) == migrated && settings.exercise(id: squat.id)?.icon == .strength,
+                       "Older entries without icons retain their IDs, stages, sets and timing")
+            var copy = settings.duplicateDraft(of: migrated)
+            try expect(copy.id != migrated.id && copy.stages[0].id != migrated.stages[0].id,
+                       "A copy has fresh IDs")
+            try expect(copy.icon == migrated.icon && copy.setDuration == migrated.setDuration
+                       && settings.exercises.count == 2, "Copy drafts must not persist before save")
+            copy.name = " 硬拉 "
+            try expect(!settings.save(copy), "Reject duplicate names after trimming")
+            copy.name = "慢速硬拉"
+            copy.stages[0].seconds = 5
+            copy.icon = .rowing
+            try expect(settings.save(copy), "Save an independent copy")
+            settings.move(copy.id, to: squat.id)
+            try expect(settings.exercises.map(\.id) == [copy.id, squat.id, lift.id], "Move earlier")
+            settings.move(squat.id, to: lift.id)
+            settings.move(UUID(), to: copy.id)
+            let reopened = FlipCountSettings(defaults: defaults)
+            try expect(reopened.exercises.map(\.id) == [copy.id, lift.id, squat.id], "Persist reordering")
+            try expect(reopened.exercise(id: copy.id) == copy && reopened.exercise(id: lift.id) == migrated,
+                       "The new icon and copied stages persist without affecting the original")
+            try expect(defaults.data(forKey: "count.library.v1") == old, "Leave the original data intact")
+        }
+        print("PASS legacy launcher migration, all system icons, copy, unique names and reordering")
+    }
+
+    @MainActor
+    private static func testIndependentWorkouts() throws {
+        try withDefaults { defaults in
+            let settings = FlipCountSettings(defaults: defaults)
+            var squat = settings.exercises[0]
+            let pushUp = settings.exercises[1]
+            var now = 0.0
+            let first = FlipCountSession(now: { now })
+            let second = FlipCountSession(now: { now })
+            defer { first.reset(); second.reset() }
+            first.start(squat)
+            second.start(pushUp)
+            now = 7
+            first.tick()
+            second.tick()
+            try expect(first.currentRep == 1 && second.currentRep == 2,
+                       "Concurrent workouts follow their own stage timing")
+            first.pause()
+            squat.name = "新名称"
+            squat.totalSets = 7
+            settings.save(squat)
+            now = 10
+            second.tick()
+            try expect(first.isPaused && first.exercise?.totalSets == 3 && second.currentRep == 3,
+                       "Changing a card cannot interrupt a session or overwrite a running plan")
+            try expect(settings.exercise(id: squat.id) == squat && settings.exercise(id: pushUp.id) == pushUp,
+                       "Renaming one workout keeps both window IDs and their independent settings")
+        }
+        print("PASS independent workout snapshots and live template edits")
     }
 
     @MainActor
@@ -264,7 +346,7 @@ struct HealthTimerRegressionTests {
         try withDefaults { defaults in
             defaults.set(0.5, forKey: "count.countInterval")
             defaults.set(1, forKey: "count.restSeconds")
-            var exercise = FlipCountSettings(defaults: defaults).selected
+            var exercise = FlipCountSettings(defaults: defaults).exercises[0]
             exercise.totalSets = sets
             exercise.repsPerSet = reps
 
@@ -315,7 +397,7 @@ struct HealthTimerRegressionTests {
             let settings = FlipCountSettings(defaults: defaults)
             let session = FlipCountSession()
             defer { session.reset() }
-            session.start(settings.selected)
+            session.start(settings.exercises[0])
             let timeout = Date().addingTimeInterval(3)
             while session.phase != .counting && Date() < timeout {
                 RunLoop.main.run(until: Date().addingTimeInterval(0.005))
