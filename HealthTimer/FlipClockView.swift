@@ -7,7 +7,7 @@ import SwiftUI
 
 struct FlipClockView: View {
     let timeString: String
-    let settings: FlipClockSettings
+    let settings: FlipDisplaySettings
 
     var body: some View {
         FlipNumberDisplayView(

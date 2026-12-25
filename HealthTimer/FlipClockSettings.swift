@@ -16,6 +16,9 @@ final class FlipClockSettings {
 
     private let defaults: UserDefaults
     private let keys: Keys
+    var customColors: Bool {
+        didSet { defaults.set(customColors, forKey: keys.background + ".custom") }
+    }
 
     var backgroundColor: Color {
         didSet { saveColor(backgroundColor, forKey: keys.background) }
@@ -41,7 +44,10 @@ final class FlipClockSettings {
 
     init(scope: Scope = .clock, defaults: UserDefaults = .standard) {
         self.defaults = defaults
-        keys = Keys(scope: scope)
+        let keys = Keys(scope: scope)
+        self.keys = keys
+        customColors = defaults.object(forKey: keys.background + ".custom") as? Bool
+            ?? (scope == .clock && (defaults.object(forKey: keys.background) != nil || defaults.object(forKey: keys.foreground) != nil))
 
         // 分组定时器首次使用独立设置时，继承旧版共用的外观。
         // 同时保存缺省值，防止以后再次从时钟设置中读取。
@@ -60,7 +66,7 @@ final class FlipClockSettings {
         backgroundColor = Self.loadColor(forKey: keys.background, defaults: defaults, default: .black)
         foregroundColor = Self.loadColor(forKey: keys.foreground, defaults: defaults, default: Color(white: 0.92))
         let size = defaults.double(forKey: keys.fontSize)
-        fontSize = size > 0 ? CGFloat(size) : 72
+        fontSize = size.isFinite && size > 0 ? min(500, max(24, CGFloat(size))) : 410
     }
 
     private func saveColor(_ color: Color, forKey key: String) {

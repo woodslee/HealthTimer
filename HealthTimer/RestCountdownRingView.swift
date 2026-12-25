@@ -34,6 +34,9 @@ struct RestCountdownRingView: View {
                 .font(.system(size: side * 0.28, weight: .medium, design: .rounded))
                 .foregroundStyle(foregroundColor)
                 .monospacedDigit()
+                .lineLimit(1)
+                .minimumScaleFactor(0.45)
+                .frame(width: side * 0.82)
                 .contentTransition(.numericText())
         }
         .frame(width: side, height: side)

@@ -11,12 +11,14 @@ struct FlipCountSettingsView: View {
     let creating: Bool
     let trainingActive: Bool
     let onTrainingSaved: () -> Void
-    @State private var initialAppearance: FlipDisplaySettings
     @State private var draft: ExerciseTemplate
-    @State private var appearance: FlipDisplaySettings
     @State private var choosingIdentity: Bool
     @State private var showingIconPicker = false
-    @State private var showingAppearance = false
+    @State private var confirmSave = false
+    @State private var repetitions: ExerciseTemplate?
+    @State private var timed: ExerciseStage?
+    @State private var preview = FlipCountSession()
+    @Environment(\.colorScheme) private var scheme
     @Environment(\.dismiss) private var dismiss
 
     init(settings: FlipCountSettings, exercise: ExerciseTemplate, creating: Bool = false,
@@ -26,17 +28,12 @@ struct FlipCountSettingsView: View {
         self.creating = creating
         self.trainingActive = trainingActive
         self.onTrainingSaved = onTrainingSaved
-        let initial = FlipDisplaySettings(from: settings.appearance)
-        _initialAppearance = State(initialValue: initial)
         _draft = State(initialValue: exercise)
-        _appearance = State(initialValue: initial)
         _choosingIdentity = State(initialValue: creating)
     }
 
     private var trainingChanged: Bool {
-        draft.stages != original.stages || draft.repsPerSet != original.repsPerSet
-            || draft.totalSets != original.totalSets || draft.restSeconds != original.restSeconds
-            || draft.preparationSeconds != original.preparationSeconds
+        !draft.sameTiming(as: original)
     }
 
     private var validationMessage: String? {
@@ -57,15 +54,7 @@ struct FlipCountSettingsView: View {
             if choosingIdentity {
                 identityEditor
             } else {
-                Picker("设置类别", selection: $showingAppearance) {
-                    Text("动作设置").tag(false)
-                    Text("外观").tag(true)
-                }
-                .labelsHidden()
-                .pickerStyle(.segmented)
-                .frame(width: 230)
-
-                if showingAppearance { appearanceEditor } else { exerciseEditor }
+                exerciseEditor
             }
 
             if let message = validationMessage, !choosingIdentity || !draft.name.isEmpty {
@@ -75,7 +64,6 @@ struct FlipCountSettingsView: View {
             HStack {
                 if creating && !choosingIdentity {
                     Button("上一步") {
-                        showingAppearance = false
                         choosingIdentity = true
                     }
                 }
@@ -83,19 +71,27 @@ struct FlipCountSettingsView: View {
                 Button("取消") { dismiss() }.keyboardShortcut(.cancelAction)
                 Button(choosingIdentity ? "下一步" : creating ? "保存并打开" : "保存") {
                     if choosingIdentity { choosingIdentity = false }
+                    else if trainingActive && trainingChanged { confirmSave = true }
                     else { save() }
                 }
                 .keyboardShortcut(.defaultAction)
                 .disabled(validationMessage != nil)
+                .confirmationDialog("保存修改并重置本轮训练？", isPresented: $confirmSave) {
+                    Button("保存并重置", role: .destructive, action: save)
+                } message: { Text("训练节奏已更改，保存后将从第 1 组重新开始。") }
             }
         }
         .padding(22)
-        .frame(width: 510)
+        .frame(width: 526)
+        .tint(StudioPalette(scheme).accent)
+        .preferredColorScheme(settings.options.theme.colorScheme)
+        .onChange(of: draft) { _, _ in preview.reset() }
+        .onDisappear { preview.reset() }
     }
 
     private var identityEditor: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Text("添加功能").font(.title2.weight(.semibold))
+            Text("添加动作").font(.title2.weight(.semibold))
             HStack(spacing: 14) {
                 Image(systemName: draft.icon.rawValue)
                     .font(.system(size: 30, weight: .medium))
@@ -108,7 +104,7 @@ struct FlipCountSettingsView: View {
                 }
             }
             Divider()
-            Text("功能图标").font(.headline)
+            Text("动作图标").font(.headline)
             ExerciseIconPicker(selection: $draft.icon)
         }
     }
@@ -134,51 +130,56 @@ struct FlipCountSettingsView: View {
                 TextField("动作名称", text: $draft.name).frame(width: 150)
                 Spacer()
                 if draft.isValid {
-                    Text("每次 \(draft.repDuration.secondsLabel) · 每组 \(draft.setDuration.secondsLabel)")
+                    Text("预计用时 \(draft.totalDuration.clockText)")
                         .font(.callout.weight(.medium))
                         .monospacedDigit()
                         .foregroundStyle(.secondary)
                 }
             }
+            Picker("训练方式", selection: Binding(get: { draft.mode }, set: changeMode)) {
+                ForEach(ExerciseMode.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+            }.labelsHidden().pickerStyle(.segmented)
             Divider()
-            HStack {
-                Text("动作阶段").font(.headline)
-                Text("每次按顺序执行").font(.caption).foregroundStyle(.secondary)
-                Spacer()
-                Button("添加阶段", systemImage: "plus") {
-                    draft.stages.append(ExerciseStage(name: "", seconds: 1))
-                }
-            }
-            ScrollViewReader { scroll in
-                ScrollView {
-                    VStack(spacing: 10) {
-                        ForEach($draft.stages) { $stage in
-                            if let index = draft.stages.firstIndex(where: { $0.id == stage.id }) {
-                                stageRow($stage, index: index).id(stage.id)
-                            }
-                        }
+            if draft.isTimed {
+                HStack {
+                    Text(draft.mode == .interval ? "每轮训练" : "每组保持")
+                    Spacer()
+                    ForEach([20, 30, 45, 60], id: \.self) { value in
+                        Button("\(value)") { draft.stages[0].seconds = Double(value) }
                     }
-                    .padding(4)
+                    TextField("时长", value: $draft.stages[0].seconds, format: .number.grouping(.never))
+                        .multilineTextAlignment(.trailing).frame(width: 56)
+                    Stepper("时长", value: $draft.stages[0].seconds, in: ExerciseStage.durationRange, step: ExerciseStage.step)
+                        .labelsHidden()
+                    Text("秒")
                 }
-                .scrollBounceBehavior(.basedOnSize)
-                .frame(height: min(200, CGFloat(draft.stages.count) * 40))
-                .onChange(of: draft.stages.count) { old, new in
-                    if new > old, let id = draft.stages.last?.id { scroll.scrollTo(id, anchor: .bottom) }
+            } else {
+                stagesEditor
+                HStack {
+                    Text("每组次数")
+                    Spacer()
+                    ForEach([8, 10, 12, 15], id: \.self) { value in
+                        Button("\(value)") { draft.repsPerSet = value }
+                    }
+                    parameter("", value: $draft.repsPerSet, range: 1...999).frame(width: 84)
+                    Text("次")
                 }
             }
-            Divider()
-            Grid(horizontalSpacing: 24, verticalSpacing: 12) {
-                GridRow {
-                    parameter("每组次数", value: $draft.repsPerSet, range: 1...999)
-                    parameter("总组数", value: $draft.totalSets, range: 1...99)
+            HStack {
+                Text(draft.mode == .interval ? "总轮数" : "总组数")
+                Spacer()
+                ForEach([1, 3, 4, 5], id: \.self) { value in
+                    Button("\(value)") { draft.totalSets = value }
                 }
-                GridRow {
-                    parameter("准备（秒）", value: $draft.preparationSeconds, range: 0...999)
-                    parameter("组间休息（秒）", value: $draft.restSeconds, range: 0...999)
-                }
+                parameter("", value: $draft.totalSets, range: 1...99).frame(width: 84)
+                Text(draft.mode == .interval ? "轮" : "组")
             }
+            timeRow("准备", value: $draft.preparationSeconds, choices: [0, 3, 5, 10])
+            timeRow(draft.mode == .interval ? "轮间休息" : "组间休息", value: $draft.restSeconds, choices: [0, 15, 30, 60])
             if trainingActive && trainingChanged {
                 Text("保存动作修改后，本轮训练将重置。").foregroundStyle(.secondary)
+            } else if settings.sessions[draft.id]?.isActive == true && trainingChanged {
+                Text("正在训练的窗口会保留原节奏，新参数下次开始时生效。").foregroundStyle(.secondary)
             } else {
                 Text("阶段时长以 0.5 秒为单位。准备或休息设为 0 秒可跳过。")
                     .font(.callout).foregroundStyle(.secondary)
@@ -211,6 +212,18 @@ struct FlipCountSettingsView: View {
         .labelStyle(.iconOnly)
     }
 
+    private func timeRow(_ title: String, value: Binding<Int>, choices: [Int]) -> some View {
+        HStack {
+            Text(title)
+            Spacer()
+            ForEach(choices, id: \.self) { seconds in
+                Button("\(seconds)") { value.wrappedValue = seconds }.help("\(title) \(seconds) 秒")
+            }
+            parameter("", value: value, range: 0...999).frame(width: 84).accessibilityLabel(title)
+            Text("秒")
+        }
+    }
+
     private func parameter(_ label: String, value: Binding<Int>, range: ClosedRange<Int>) -> some View {
         HStack(spacing: 6) {
             Text(label)
@@ -223,25 +236,67 @@ struct FlipCountSettingsView: View {
         }
     }
 
-    private var appearanceEditor: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            ExerciseReadout(exercise: draft.isValid ? draft : original,
-                            session: FlipCountSession(), appearance: appearance)
-                .padding(16)
-                .frame(height: 180)
-                .background(appearance.backgroundColor, in: RoundedRectangle(cornerRadius: 12))
-            HStack(spacing: 32) {
-                ColorPicker("背景色", selection: $appearance.backgroundColor)
-                ColorPicker("数字与文字", selection: $appearance.foregroundColor)
-            }
+    private var stagesEditor: some View {
+        VStack(spacing: 10) {
             HStack {
-                Text("数字大小")
-                Slider(value: $appearance.fontSize, in: ClockLayout.fontSizeRange, step: 1)
-                Text("\(Int(appearance.fontSize))").monospacedDigit().frame(width: 36)
+                Text("动作阶段").font(.headline)
+                if draft.isValid {
+                    Text("每次 \(draft.repDuration.lengthText)").foregroundStyle(.secondary)
+                }
+                Spacer()
+                Button(preview.running ? "停止预览" : "预览一次", systemImage: preview.running ? "stop.fill" : "play.fill") {
+                    if preview.running { preview.reset(); return }
+                    var sample = draft
+                    sample.totalSets = 1
+                    sample.repsPerSet = 1
+                    sample.preparationSeconds = 0
+                    preview.start(sample)
+                }
+                .disabled(!draft.isValid)
+                Button("添加阶段", systemImage: "plus") {
+                    draft.stages.append(ExerciseStage(name: "", seconds: 1))
+                }
             }
-            Text("所有动作共用此外观，计时器的外观保持独立。")
-                .font(.callout).foregroundStyle(.secondary)
+            ScrollViewReader { scroll in
+                ScrollView {
+                    VStack(spacing: 10) {
+                        ForEach($draft.stages) { $stage in
+                            if let index = draft.stages.firstIndex(where: { $0.id == stage.id }) {
+                                stageRow($stage, index: index).id(stage.id)
+                            }
+                        }
+                    }
+                    .padding(4)
+                }
+                .scrollBounceBehavior(.basedOnSize)
+                .frame(height: min(146, CGFloat(draft.stages.count) * 36 + 6))
+                .onChange(of: draft.stages.count) { old, new in
+                    if new > old, let last = draft.stages.last { scroll.scrollTo(last.id) }
+                }
+            }
+            if draft.stages.allSatisfy(\.isValid) {
+                StageTimeline(stages: draft.stages, index: preview.running ? preview.stageIndex : 0,
+                              progress: preview.stageProgress, accent: StudioPalette(scheme).accent, compact: true)
+            }
+            Divider()
         }
+    }
+
+    private func changeMode(_ mode: ExerciseMode) {
+        guard draft.mode != mode else { return }
+        if mode == .repetitions {
+            timed = draft.stages[0]
+            draft.stages = repetitions?.stages ?? [ExerciseStage(name: "动作", seconds: 1)]
+            draft.repsPerSet = repetitions?.repsPerSet ?? 10
+        } else {
+            if !draft.isTimed {
+                repetitions = draft
+                draft.stages = [timed ?? ExerciseStage(name: "保持", seconds: mode == .hold ? 45 : 20)]
+                draft.repsPerSet = 1
+            }
+            draft.stages[0].name = mode == .hold ? "保持" : "训练"
+        }
+        draft.mode = mode
     }
 
     private func save() {
@@ -249,16 +304,6 @@ struct FlipCountSettingsView: View {
         if creating || draft != original {
             guard settings.save(draft) else { return }
             if creating || trainingChanged { onTrainingSaved() }
-        }
-        // 只写入本窗口实际调整的外观，保留其他窗口同时修改的设置。
-        if appearance.backgroundColor != initialAppearance.backgroundColor {
-            settings.appearance.backgroundColor = appearance.backgroundColor
-        }
-        if appearance.foregroundColor != initialAppearance.foregroundColor {
-            settings.appearance.foregroundColor = appearance.foregroundColor
-        }
-        if appearance.fontSize != initialAppearance.fontSize {
-            settings.appearance.fontSize = appearance.fontSize
         }
         dismiss()
     }

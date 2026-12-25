@@ -6,7 +6,7 @@
 import AppKit
 import SwiftUI
 
-/// 功能窗口打开时禁止系统因空闲而休眠 / 锁屏 / 进入屏保；全部关闭后恢复。
+/// 各个正在计时的窗口共享同一份防空闲休眠请求。
 @MainActor
 final class SleepAssertionManager {
     static let shared = SleepAssertionManager()
@@ -20,7 +20,7 @@ final class SleepAssertionManager {
 
         activity = ProcessInfo.processInfo.beginActivity(
             options: [.idleDisplaySleepDisabled, .idleSystemSleepDisabled],
-            reason: "HealthTimer 功能窗口打开中"
+            reason: "HealthTimer 训练中或时钟常亮"
         )
     }
 
@@ -34,16 +34,26 @@ final class SleepAssertionManager {
 }
 
 struct PreventIdleSleepModifier: ViewModifier {
+    let active: Bool
+    @State private var acquired = false
+
+    private func update(_ needed: Bool) {
+        guard acquired != needed else { return }
+        acquired = needed
+        if needed { SleepAssertionManager.shared.acquire() }
+        else { SleepAssertionManager.shared.release() }
+    }
+
     func body(content: Content) -> some View {
         content
-            .onAppear { SleepAssertionManager.shared.acquire() }
-            .onDisappear { SleepAssertionManager.shared.release() }
+            .onAppear { update(active) }
+            .onChange(of: active) { _, value in update(value) }
+            .onDisappear { update(false) }
     }
 }
 
 extension View {
-    /// 本视图所在窗口打开期间禁止系统空闲锁屏 / 屏保 / 休眠。
-    func preventIdleSleepWhilePresented() -> some View {
-        modifier(PreventIdleSleepModifier())
+    func preventIdleSleep(while active: Bool) -> some View {
+        modifier(PreventIdleSleepModifier(active: active))
     }
 }

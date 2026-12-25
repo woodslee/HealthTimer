@@ -1,123 +1,184 @@
-//
-//  ExerciseReadout.swift
-//  HealthTimer
-//
-
 import SwiftUI
-
-extension FlipDisplaySettings {
-    private func brightness(of color: Color) -> Double {
-        guard let rgb = color.rgbaComponents else { return 0 }
-        return 0.299 * rgb.red + 0.587 * rgb.green + 0.114 * rgb.blue
-    }
-
-    // 计数器在较小的字号设置下也要保证翻页数字便于远距离阅读。
-    var counterDisplay: Self {
-        var result = self
-        result.fontSize = ClockLayout.fontSizeRange.upperBound * 0.7 + fontSize * 0.3
-        if brightness(of: foregroundColor) < 0.5 {
-            result.cardColor = Color(white: 0.94)
-        }
-        return result
-    }
-
-    var counterAccent: Color {
-        brightness(of: backgroundColor) > 0.55 ? Color(red: 0, green: 0.36, blue: 0.31) : .mint
-    }
-}
-
-extension TimeInterval {
-    var secondsLabel: String {
-        formatted(.number.precision(.fractionLength(0...1))) + " 秒"
-    }
-}
 
 struct ExerciseReadout: View {
     let exercise: ExerciseTemplate
     let session: FlipCountSession
     let appearance: FlipDisplaySettings
-
-    private var stage: ExerciseStage { exercise.stages[session.stageIndex] }
+    let accent: Color
+    let compact: Bool
 
     var body: some View {
-        let digits = session.displayString
-        VStack(spacing: 14) {
-            FlipNumberDisplayView(
-                displayString: digits,
-                settings: appearance.counterDisplay,
-                digitCount: digits.count
-            )
-            .id(session.phase)
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel("第 \(session.currentRep) 次")
-
-            stageTimeline
-        }
-        .foregroundStyle(appearance.foregroundColor)
-        .background(appearance.backgroundColor)
-    }
-
-    private var stageTimeline: some View {
-        VStack(spacing: 9) {
-            StageProgressBar(stages: exercise.stages, index: session.stageIndex, progress: session.stageProgress,
-                             tint: appearance.counterAccent)
-                .frame(height: 9)
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 10) {
-                    ForEach(exercise.stages) { item in
-                        if item.id != exercise.stages[0].id {
-                            Image(systemName: "chevron.right").font(.caption2).opacity(0.6)
-                        }
-                        Text("\(item.name) \(item.seconds.secondsLabel)")
-                            .fontWeight(item.id == stage.id ? .bold : .regular)
-                            .foregroundStyle(item.id == stage.id ? appearance.counterAccent : appearance.foregroundColor.opacity(0.8))
-                    }
-                }
-                .fixedSize()
-                HStack(spacing: 10) {
-                    Text("\(stage.name) \(stage.seconds.secondsLabel)")
-                        .bold()
-                        .foregroundStyle(appearance.counterAccent)
-                        .help(stage.name)
-                    Text("阶段 \(session.stageIndex + 1) / \(exercise.stages.count)")
-                        .fixedSize()
-                }
+        VStack(spacing: compact ? 7 : 15) {
+            if exercise.isTimed {
+                TimedDigits(session: session, exercise: exercise, appearance: appearance)
+                Text(exercise.stages[0].name + " · " + exercise.repDuration.lengthText)
+                    .font(.system(size: compact ? 13 : 17, weight: .semibold))
+                    .lineLimit(1)
+                ActiveProgress(exercise: exercise, session: session, accent: accent, compact: compact)
+                    .frame(height: compact ? 7 : 11)
+            } else {
+                FlipNumberDisplayView(displayString: session.displayString, settings: appearance, digitCount: 3)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel("第 \(session.currentRep) 次")
+                RepetitionProgress(current: session.currentRep, total: exercise.repsPerSet, accent: accent, compact: compact)
+                ActiveProgress(exercise: exercise, session: session, accent: accent, compact: compact)
+                    .padding(.top, compact ? 2 : 10)
             }
-            .font(.callout)
-            .monospacedDigit()
-            .lineLimit(1)
+        }
+        .padding(.bottom, compact ? 10 : 22)
+    }
+}
+
+// 连续的时间更新只影响进度条，次数与翻页牌面按需刷新。
+private struct ActiveProgress: View {
+    let exercise: ExerciseTemplate
+    let session: FlipCountSession
+    let accent: Color
+    let compact: Bool
+
+    var body: some View {
+        if exercise.isTimed {
+            FillTrack(fraction: session.stageProgress, color: accent)
+        } else {
+            StageTimeline(stages: exercise.stages, index: session.stageIndex, progress: session.stageProgress,
+                          accent: accent, compact: compact)
         }
     }
 }
 
-private struct StageProgressBar: View {
+private struct TimedDigits: View {
+    let session: FlipCountSession
+    let exercise: ExerciseTemplate
+    let appearance: FlipDisplaySettings
+
+    var body: some View {
+        let seconds = session.phase == .idle ? exercise.repDuration : session.remaining
+        FlipNumberDisplayView(displayString: seconds.clockText, settings: appearance, digitCount: 4, colonCount: 1)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("剩余 \(Int(ceil(seconds))) 秒")
+    }
+}
+
+struct FillTrack: View {
+    let fraction: Double
+    let color: Color
+    var trackOpacity = 0.14
+
+    var body: some View {
+        GeometryReader { geo in
+            Capsule().fill(color.opacity(trackOpacity))
+                .overlay(alignment: .leading) {
+                    Capsule().fill(color).frame(width: geo.size.width * min(1, max(0, fraction)))
+                }
+        }
+    }
+}
+
+private struct RepetitionProgress: View {
+    let current: Int
+    let total: Int
+    let accent: Color
+    let compact: Bool
+
+    var body: some View {
+        HStack(spacing: compact ? 10 : 16) {
+            if total <= (compact ? 12 : 16) {
+                HStack(spacing: compact ? 6 : 9) {
+                    ForEach(1...total, id: \.self) { number in
+                        let size: CGFloat = compact ? 7 : 9
+                        if number == current {
+                            Circle().stroke(accent, lineWidth: 2).frame(width: size + 1, height: size + 1)
+                        } else {
+                            Circle().fill(number < current ? accent : Color.primary.opacity(0.2))
+                                .frame(width: size, height: size)
+                        }
+                    }
+                }
+            } else {
+                FillTrack(fraction: Double(current) / Double(total), color: accent)
+                    .frame(maxWidth: 225, maxHeight: 6)
+            }
+            Text("\(current) / \(total) 次").fixedSize()
+                .font(.system(size: compact ? 12 : 15, weight: .medium)).monospacedDigit()
+        }
+        .frame(height: compact ? 16 : 22)
+    }
+}
+
+// 阶段只呈现名称和设定时长。短阶段没有独立的数字倒计时。
+struct StageTimeline: View {
     let stages: [ExerciseStage]
     let index: Int
     let progress: Double
-    let tint: Color
+    let accent: Color
+    var compact = false
 
     var body: some View {
-        Canvas { context, size in
-            let total = stages.reduce(0) { $0 + $1.seconds }
-            let gap = min(5, size.width / CGFloat(stages.count) * 0.25)
-            let usable = size.width - CGFloat(stages.count - 1) * gap
-            var x: CGFloat = 0
-            for (offset, stage) in stages.enumerated() {
-                let width = usable * stage.seconds / total
-                let track = CGRect(x: x, y: 0, width: width, height: size.height)
-                let path = Capsule().path(in: track)
-                context.fill(path, with: .color(tint.opacity(0.2)))
-                let fill = offset < index ? 1 : offset == index ? progress : 0
-                if fill > 0 {
-                    context.drawLayer { layer in
-                        layer.clip(to: Path(CGRect(x: x, y: 0, width: width * fill, height: size.height)))
-                        layer.fill(path, with: .color(tint))
+        GeometryReader { geo in
+            let gap = min(compact ? 5.0 : 7.0, geo.size.width / CGFloat(stages.count * 4))
+            let width = geo.size.width - gap * CGFloat(stages.count - 1)
+            let total = stages.reduce(0.0) { $0 + $1.seconds }
+            let widths = stages.map { width * $0.seconds / total }
+            let narrow = zip(stages, widths).contains { item, space in
+                space < CGFloat(item.name.count + 3) * (compact ? 12 : 14)
+            }
+            VStack(spacing: compact ? 6 : 10) {
+                HStack(spacing: gap) {
+                    ForEach(stages.indices, id: \.self) { i in
+                        FillTrack(fraction: i < index ? 1 : (i == index ? progress : 0),
+                                  color: i <= index ? accent : .primary,
+                                  trackOpacity: i == index ? 0.27 : 0.15)
+                            .frame(width: widths[i])
                     }
                 }
-                x += width + gap
+                .frame(height: compact ? 7 : 12)
+                HStack(spacing: gap) {
+                    if narrow {
+                        if stages.indices.contains(index) { label(index) }
+                        Spacer()
+                        Text("阶段 \(index + 1) / \(stages.count)").opacity(0.7).fixedSize()
+                    } else {
+                        ForEach(stages.indices, id: \.self) { i in label(i).frame(width: widths[i]) }
+                    }
+                }
+                .font(.system(size: compact ? 12 : 15, weight: .medium))
+                .lineLimit(1)
             }
         }
-        .accessibilityLabel("第 \(index + 1) 个阶段，\(stages[index].name)")
-        .accessibilityValue(progress.formatted(.percent))
+        .frame(height: compact ? 30 : 43)
+    }
+
+    private func label(_ i: Int) -> some View {
+        let stage = stages[i]
+        return Text(stage.name + " " + stage.seconds.lengthText)
+            .foregroundStyle(i == index ? accent : .primary.opacity(0.68))
+            .fontWeight(i == index ? .bold : .medium)
+            .minimumScaleFactor(0.82)
+    }
+}
+
+struct BreakReadout: View {
+    let session: FlipCountSession
+    let accent: Color
+    let compact: Bool
+
+    var body: some View {
+        VStack(spacing: compact ? 9 : 18) {
+            Text(session.phase == .preparing ? "准备" : session.phase == .resting ? "组间休息" : "切换动作")
+                .font(.system(size: compact ? 14 : 21, weight: .semibold))
+            GeometryReader { geo in
+                RestCountdownRingView(seconds: Int(ceil(session.remaining)), progress: session.countdownProgress,
+                                      diameter: min(geo.size.width, geo.size.height) * 0.90,
+                                      foregroundColor: accent, trackColor: accent.opacity(0.15))
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+            if let next = session.upcomingExercise, let set = session.upcomingSet {
+                let target = next.isTimed ? next.repDuration.lengthText : "\(next.repsPerSet) 次"
+                Text("接下来　\(next.name) · 第 \(set) \(next.mode == .interval ? "轮" : "组") · \(target)")
+                    .font(.system(size: compact ? 13 : 16, weight: .medium))
+                    .lineLimit(1)
+            }
+        }
+        .padding(.vertical, compact ? 8 : 22)
     }
 }

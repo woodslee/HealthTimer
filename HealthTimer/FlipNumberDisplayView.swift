@@ -10,11 +10,13 @@ struct FlipDisplaySettings {
     var foregroundColor: Color
     var fontSize: CGFloat
     var cardColor = Color(white: 0.14)
+    var animate = true
 
     init(from settings: FlipClockSettings) {
         backgroundColor = settings.backgroundColor
         foregroundColor = settings.foregroundColor
         fontSize = settings.fontSize
+        if let rgb = foregroundColor.rgbaComponents, rgb.red + rgb.green + rgb.blue < 1.5 { cardColor = .white }
     }
 }
 
@@ -23,7 +25,7 @@ struct FlipNumberDisplayView: View {
     let settings: FlipDisplaySettings
     var digitCount: Int
     var colonCount: Int
-    /// 为 true 时，整串最后一个数字不翻页（用于时钟秒个位）
+    /// 时钟可以单独关闭秒个位的翻页动画。
     var animateLastDigit: Bool
 
     private var lastDigitIndex: Int? {
@@ -69,24 +71,21 @@ struct FlipNumberDisplayView: View {
                 digitCount: digitCount,
                 colonCount: colonCount
             )
-            let spacing = digitHeight * 0.12
+            let spacing = digitHeight * 0.075
 
             HStack(spacing: spacing) {
                 ForEach(Array(displayString.enumerated()), id: \.offset) { index, char in
                     if char == ":" {
-                        FlipColonView(
-                            foreground: settings.foregroundColor,
-                            cardColor: settings.cardColor
-                        )
-                        .frame(height: digitHeight)
+                        FlipColonView(foreground: settings.foregroundColor)
+                            .frame(width: digitHeight * 0.1, height: digitHeight)
                     } else {
                         FlipDigitView(
                             character: char,
                             foreground: settings.foregroundColor,
                             cardColor: settings.cardColor,
-                            animatesFlip: animateLastDigit || index != lastDigitIndex
+                            animatesFlip: settings.animate && (animateLastDigit || index != lastDigitIndex)
                         )
-                        .frame(height: digitHeight)
+                        .frame(width: digitHeight * 0.72, height: digitHeight)
                     }
                 }
             }

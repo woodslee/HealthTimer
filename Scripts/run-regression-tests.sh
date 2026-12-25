@@ -8,6 +8,7 @@ trap 'rm -rf "$test_dir"' EXIT
 xcrun swiftc -parse-as-library -swift-version 5 \
     -module-cache-path "$test_dir/ModuleCache" \
     "$task_root/HealthTimer/FlipClockSettings.swift" \
+    "$task_root/HealthTimer/TrainingModels.swift" \
     "$task_root/HealthTimer/FlipCountSettings.swift" \
     "$task_root/HealthTimer/FlipCountSession.swift" \
     "$task_root/Tests/HealthTimerRegressionTests.swift" \

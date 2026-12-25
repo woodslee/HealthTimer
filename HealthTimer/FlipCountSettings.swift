@@ -43,6 +43,10 @@ struct ExerciseStage: Codable, Identifiable, Equatable {
     }
 }
 
+enum ExerciseMode: String, Codable, CaseIterable {
+    case repetitions = "按次数", hold = "按时间", interval = "间歇"
+}
+
 struct ExerciseTemplate: Codable, Identifiable, Equatable {
     var id = UUID()
     var name: String
@@ -53,6 +57,26 @@ struct ExerciseTemplate: Codable, Identifiable, Equatable {
     var totalSets = 3
     var preparationSeconds = 3
     var restSeconds = 30
+    // v1、v2 动作没有模式字段。
+    var trainingMode: ExerciseMode?
+    var mode: ExerciseMode {
+        get { trainingMode ?? .repetitions }
+        set { trainingMode = newValue == .repetitions ? nil : newValue }
+    }
+    var isTimed: Bool { mode != .repetitions }
+    var totalDuration: Double {
+        Double(preparationSeconds + (totalSets - 1) * restSeconds) + setDuration * Double(totalSets)
+    }
+    var summary: String {
+        if isTimed { return "\(totalSets) \(mode == .interval ? "轮" : "组") × \(repDuration.lengthText)" }
+        return "\(totalSets) 组 × \(repsPerSet) 次"
+    }
+
+    func sameTiming(as other: Self) -> Bool {
+        mode == other.mode && stages == other.stages && repsPerSet == other.repsPerSet
+            && totalSets == other.totalSets && preparationSeconds == other.preparationSeconds
+            && restSeconds == other.restSeconds
+    }
 
     var icon: ExerciseIcon {
         get { symbolName.flatMap(ExerciseIcon.init(rawValue:)) ?? .suggested(for: name) }
@@ -65,6 +89,7 @@ struct ExerciseTemplate: Codable, Identifiable, Equatable {
     var isValid: Bool {
         !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             && !stages.isEmpty && stages.allSatisfy(\.isValid)
+            && (!isTimed || (stages.count == 1 && repsPerSet == 1))
             && Set(stages.map(\.id)).count == stages.count
             && (1...999).contains(repsPerSet) && (1...99).contains(totalSets)
             && (0...999).contains(preparationSeconds) && (0...999).contains(restSeconds)
@@ -72,6 +97,16 @@ struct ExerciseTemplate: Codable, Identifiable, Equatable {
 
     static func newExercise() -> Self {
         Self(name: "", stages: [ExerciseStage(name: "动作", seconds: 1)], symbolName: ExerciseIcon.dumbbell.rawValue)
+    }
+
+    static var timedPresets: [Self] {
+        [
+            Self(name: "平板支撑", stages: [ExerciseStage(name: "保持", seconds: 45)],
+                 symbolName: ExerciseIcon.core.rawValue, repsPerSet: 1, restSeconds: 20, trainingMode: .hold),
+            Self(name: "间歇训练", stages: [ExerciseStage(name: "训练", seconds: 20)],
+                 symbolName: ExerciseIcon.running.rawValue, repsPerSet: 1, totalSets: 6,
+                 restSeconds: 10, trainingMode: .interval),
+        ]
     }
 
     static var presets: [Self] {
@@ -97,29 +132,51 @@ struct ExerciseTemplate: Codable, Identifiable, Equatable {
 @MainActor
 @Observable
 final class FlipCountSettings {
+    enum CenterSection: String, CaseIterable {
+        case exercises = "动作", plans = "计划", history = "记录"
+    }
+    var centerSection = CenterSection.exercises
+
     private struct Library: Codable {
         var exercises: [ExerciseTemplate]
+        var plans: [TrainingPlan]
+        var pinned: Set<UUID>
     }
 
-    private static let libraryKey = "count.library.v2"
+    private static let libraryKey = "count.library.v3"
     private let defaults: UserDefaults
     private(set) var exercises: [ExerciseTemplate]
+    private(set) var plans: [TrainingPlan]
+    private(set) var pinned: Set<UUID>
+    private(set) var sessions: [UUID: FlipCountSession] = [:]
+    var recoveryNotice: String?
     let appearance: FlipClockSettings
+    let clock: FlipClockSettings
+    let journal: TrainingJournal
+    let options: StudioOptions
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
+        clock = FlipClockSettings(defaults: defaults)
         appearance = FlipClockSettings(scope: .counter, defaults: defaults)
+        options = StudioOptions(defaults: defaults)
+        journal = TrainingJournal(defaults: defaults)
 
-        // v1 的 selectedID 属于旧计数器。新窗口按动作 ID 打开，只迁移动作列表。
         let existing = defaults.data(forKey: Self.libraryKey)
-        let data = existing ?? defaults.data(forKey: "count.library.v1")
-        if let data, let saved = try? JSONDecoder().decode(Library.self, from: data),
-           saved.exercises.allSatisfy(\.isValid),
-           Set(saved.exercises.map(\.id)).count == saved.exercises.count {
-            exercises = saved.exercises
-        } else {
-            exercises = Self.initialExercises(defaults: defaults)
+        let data = existing ?? defaults.data(forKey: "count.library.v2") ?? defaults.data(forKey: "count.library.v1")
+        var damaged = false
+        var saved = data.flatMap { Self.read($0, damaged: &damaged) }
+        if data != nil && (saved == nil || damaged) {
+            if let data { defaults.set(data, forKey: Self.libraryKey + ".quarantine") }
+            if saved == nil, let backup = defaults.data(forKey: Self.libraryKey + ".backup") {
+                saved = Self.read(backup, damaged: &damaged)
+            }
+            recoveryNotice = "发现异常数据，已隔离原始副本。恢复了 \(saved?.exercises.count ?? 0) 个动作。"
         }
+        let loaded = saved?.exercises ?? Self.initialExercises(defaults: defaults)
+        exercises = loaded
+        plans = saved?.plans ?? TrainingPlan.examples(in: loaded)
+        pinned = saved?.pinned ?? []
         if existing == nil {
             // 首次分配后固定图标，后续改名不会改变用户选择。
             for index in exercises.indices {
@@ -127,6 +184,67 @@ final class FlipCountSettings {
             }
             persist()
         }
+        for id in exercises.map(\.id) + plans.map(\.id) {
+            if let snapshot = journal.snapshot(id: id) {
+                session(for: id).restore(snapshot)
+            }
+        }
+    }
+
+    // 独立解码，单条异常不能让整个动作库回到初始状态。空数组表示用户主动清空。
+    private static func read(_ data: Data, damaged: inout Bool) -> Library? {
+        guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let rows = object["exercises"] as? [Any] else { return nil }
+        func decode<T: Decodable>(_ value: Any) -> T? {
+            guard let bytes = try? JSONSerialization.data(withJSONObject: value, options: .fragmentsAllowed) else { return nil }
+            return try? JSONDecoder().decode(T.self, from: bytes)
+        }
+        var ids: Set<UUID> = []
+        let items = rows.compactMap { row -> ExerciseTemplate? in
+            guard let item: ExerciseTemplate = decode(row), item.isValid, ids.insert(item.id).inserted else { return nil }
+            return item
+        }
+        guard !items.isEmpty || rows.isEmpty else { return nil }
+        let planRows = object["plans"] as? [Any] ?? []
+        let plans = planRows.compactMap { row -> TrainingPlan? in
+            guard let plan: TrainingPlan = decode(row), plan.isValid(in: items), ids.insert(plan.id).inserted else { return nil }
+            return plan
+        }
+        if items.count != rows.count || plans.count != planRows.count { damaged = true }
+        let pins: Set<UUID> = decode(object["pinned"] ?? []) ?? []
+        return Library(exercises: items, plans: plans, pinned: pins.intersection(items.map(\.id)))
+    }
+
+    func session(for id: UUID) -> FlipCountSession {
+        if let existing = sessions[id] { return existing }
+        let created = FlipCountSession()
+        created.onCheckpoint = { [weak self] snapshot in
+            self?.journal.checkpoint(snapshot, for: id)
+        }
+        sessions[id] = created
+        return created
+    }
+
+    func workout(id: UUID) -> Workout? {
+        if let exercise = exercise(id: id) { return Workout(exercise) }
+        return plans.first { $0.id == id }?.workout(in: exercises)
+    }
+
+    func togglePin(_ id: UUID) {
+        if !pinned.insert(id).inserted { pinned.remove(id) }
+        persist()
+    }
+
+    @discardableResult
+    func savePlan(_ draft: TrainingPlan) -> Bool {
+        var plan = draft
+        plan.name = plan.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard plan.isValid(in: exercises), exercise(id: plan.id) == nil,
+              !plans.contains(where: { $0.id != plan.id && $0.name == plan.name }) else { return false }
+        if let index = plans.firstIndex(where: { $0.id == plan.id }) { plans[index] = plan }
+        else { plans.append(plan) }
+        persist()
+        return true
     }
 
     func exercise(id: UUID) -> ExerciseTemplate? {
@@ -141,7 +259,8 @@ final class FlipCountSettings {
     func save(_ draft: ExerciseTemplate) -> Bool {
         var exercise = draft
         exercise.name = exercise.name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard exercise.isValid, !nameInUse(exercise.name, excluding: exercise.id) else { return false }
+        guard exercise.isValid, !plans.contains(where: { $0.id == exercise.id }),
+              !nameInUse(exercise.name, excluding: exercise.id) else { return false }
         exercise.symbolName = exercise.icon.rawValue
         for index in exercise.stages.indices {
             exercise.stages[index].name = exercise.stages[index].name.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -179,14 +298,22 @@ final class FlipCountSettings {
     }
 
     func delete(_ id: UUID) {
+        guard !plans.contains(where: { $0.exerciseIDs.contains(id) }) else { return }
+        sessions.removeValue(forKey: id)?.reset()
+        plans.removeAll { $0.id == id }
+        pinned.remove(id)
         exercises.removeAll { $0.id == id }
         persist()
     }
 
     private func persist() {
-        if let data = try? JSONEncoder().encode(Library(exercises: exercises)) {
-            defaults.set(data, forKey: Self.libraryKey)
+        let library = Library(exercises: exercises, plans: plans, pinned: pinned)
+        guard let data = try? JSONEncoder().encode(library) else { return }
+        if let previous = defaults.data(forKey: Self.libraryKey),
+           previous != defaults.data(forKey: Self.libraryKey + ".quarantine") {
+            defaults.set(previous, forKey: Self.libraryKey + ".backup")
         }
+        defaults.set(data, forKey: Self.libraryKey)
     }
 
     private static func initialExercises(defaults: UserDefaults) -> [ExerciseTemplate] {
@@ -204,6 +331,8 @@ final class FlipCountSettings {
         if (1...999).contains(rest) { basic.restSeconds = rest }
         // 旧版开始前的准备时间与组间休息共用一个值。
         if hasLegacy { basic.preparationSeconds = basic.restSeconds }
-        return hasLegacy ? [basic] + ExerciseTemplate.presets : ExerciseTemplate.presets + [basic]
+        if hasLegacy { return [basic] + ExerciseTemplate.presets }
+        basic.name = "自由计数"
+        return ExerciseTemplate.presets + ExerciseTemplate.timedPresets.prefix(1) + [basic] + ExerciseTemplate.timedPresets.suffix(1)
     }
 }

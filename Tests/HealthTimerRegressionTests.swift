@@ -23,6 +23,11 @@ struct HealthTimerRegressionTests {
             try testCounting(sets: 2, reps: 1)
             try testCounting(sets: 1, reps: 10)
             try testResetStopsCounting()
+            try testStudioLibrary()
+            try testPlanClock()
+            try testInterruptedPlan()
+            try testTrainingJournal()
+            try testStudioPreferences()
             print("All regression checks passed.")
         } catch {
             print("FAILED: \(error)")
@@ -409,5 +414,154 @@ struct HealthTimerRegressionTests {
                 "Reset must clear progress and stop subsequent timer updates")
         }
         print("PASS reset clears progress and stops the timer")
+    }
+
+    @MainActor
+    private static func testStudioLibrary() throws {
+        try withDefaults { defaults in
+            let source = ExerciseTemplate.presets
+            var broken = source[1]
+            broken.stages[0].seconds = 0.3
+            let bytes = try JSONEncoder().encode(["exercises": [source[0], broken, source[2]]])
+            defaults.set(bytes, forKey: "count.library.v2")
+            let studio = FlipCountSettings(defaults: defaults)
+            try expect(studio.exercises.map(\.id) == [source[0].id, source[2].id], "Keep both valid neighbors")
+            try expect(studio.plans.isEmpty && studio.recoveryNotice != nil, "No demo plans in migrated library")
+            try expect(defaults.data(forKey: "count.library.v3.quarantine") == bytes, "Preserve original bytes")
+            studio.move(source[0].id, to: source[2].id)
+            studio.togglePin(source[0].id)
+            var plan = TrainingPlan(name: "训练", exerciseIDs: [source[0].id, source[2].id])
+            try expect(studio.savePlan(plan), "Plan should accept valid IDs")
+            plan.exerciseIDs.append(source[0].id)
+            try expect(!studio.savePlan(plan), "Prevent duplicate steps")
+            studio.delete(source[0].id)
+            let reloaded = FlipCountSettings(defaults: defaults)
+            try expect(reloaded.exercises.map(\.id) == [source[2].id, source[0].id], "Referenced exercise is protected")
+            try expect(reloaded.pinned.contains(source[0].id) && reloaded.plans.count == 1, "Persist pin and plan")
+            reloaded.delete(plan.id)
+            reloaded.delete(source[2].id)
+            reloaded.delete(source[0].id)
+            try expect(FlipCountSettings(defaults: defaults).exercises.isEmpty, "Respect an empty library")
+            try expect(defaults.data(forKey: "count.library.v2") == bytes, "Never write back to v2")
+        }
+        print("PASS partial recovery, read-only migration, pins and plan references")
+    }
+
+    @MainActor
+    private static func testPlanClock() throws {
+        var now = 0.0
+        let session = FlipCountSession(now: { now })
+        defer { session.reset() }
+        let first = ExerciseTemplate(name: "A", stages: [.init(name: "动作", seconds: 0.5)],
+                                     repsPerSet: 2, totalSets: 2, preparationSeconds: 1, restSeconds: 2)
+        let last = ExerciseTemplate(name: "B", stages: [.init(name: "保持", seconds: 2.5)],
+                                    repsPerSet: 1, totalSets: 2, preparationSeconds: 9,
+                                    restSeconds: 0, trainingMode: .interval)
+        let plan = Workout(id: UUID(), name: "组合", exercises: [first, last], gap: 3)
+        try expect(plan.duration == 13, "Exactly one preparation, one rest and one transition")
+        session.start(plan)
+        now = 6.25
+        session.tick()
+        try expect(session.phase == .transitioning && session.remaining == 1.75, "Catch up across several boundaries")
+        try expect(session.upcomingExercise == last && session.completed == [4, 0], "Next exercise should be announced")
+        now = 10.5
+        session.tick()
+        try expect(session.index == 1 && session.currentSet == 2 && session.remaining == 2.5, "Zero rest, no second prep")
+        now = 20
+        session.tick()
+        try expect(session.phase == .finished && session.completed == [4, 2] && session.elapsed == 13, "No overshoot in elapsed time")
+        let quick = Workout(id: UUID(), name: "快速", exercises: [first, last], gap: 0)
+        session.start(quick)
+        now += 5
+        session.tick()
+        try expect(session.phase == .counting && session.index == 1, "No gap at exact boundary")
+        print("PASS timed rounds, exact and delayed plan transitions")
+    }
+
+    @MainActor
+    private static func testInterruptedPlan() throws {
+        try withDefaults { defaults in
+            let studio = FlipCountSettings(defaults: defaults)
+            let squat = studio.exercises[0]
+            let session = studio.session(for: squat.id)
+            session.start(squat)
+            session.pause()
+            session.skip()
+            try expect(session.phase == .counting && session.isPaused, "Skip preparation while paused")
+            session.skip()
+            session.extendRest()
+            try expect(session.remaining == 45 && session.isPaused, "Extend paused rest")
+            var edited = squat
+            edited.restSeconds = 5
+            try expect(studio.save(edited), "Edit next run while current is paused")
+            let restored = FlipCountSettings(defaults: defaults)
+            let other = restored.session(for: squat.id)
+            try expect(other.phase == .resting && other.isPaused && other.remaining == 45, "Reopen paused")
+            try expect(other.exercise == squat && other.runID == session.runID, "Restore the original snapshot")
+            other.skip()
+            try expect(other.phase == .counting && other.isPaused && other.currentSet == 2, "Skipping rest should keep pause")
+            other.reset()
+            try expect(studio.journal.snapshot(id: squat.id) == nil, "Reset clears checkpoint")
+        }
+        print("PASS paused skip, rest extension, checkpoint recovery and reset")
+    }
+
+    @MainActor
+    private static func testTrainingJournal() throws {
+        try withDefaults { defaults in
+            var now = 0.0
+            let session = FlipCountSession(now: { now })
+            let journal = TrainingJournal(defaults: defaults)
+            let x = ExerciseTemplate(name: "测试", stages: [.init(name: "动作", seconds: 1)], repsPerSet: 5,
+                                     totalSets: 2, preparationSeconds: 0, restSeconds: 2)
+            session.onCheckpoint = { journal.checkpoint($0, for: x.id) }
+            session.start(x)
+            try expect(!journal.record(session, counts: [1]), "Reject an incomplete session")
+            now = 2.75
+            session.skip()
+            try expect(session.completed == [2], "Ignore unfinished repetition")
+            now = 3.5
+            session.extendRest()
+            try expect(session.remaining == 16.25, "Extend running rest without losing offset")
+            session.skip()
+            now = 4
+            session.pause()
+            now = 94
+            session.resume()
+            now = 98.5
+            session.tick()
+            try expect(session.phase == .finished && session.completed == [7] && session.elapsed == 8.5, "Exclude pause and skipped time")
+            let restored = FlipCountSession()
+            if let value = journal.snapshot(id: x.id) { restored.restore(value) }
+            try expect(restored.phase == .finished && journal.records.isEmpty, "Pending confirmation survives reopening")
+            try expect(!journal.record(restored, counts: [0]) && !journal.record(restored, counts: [-1]), "Reject invalid amounts")
+            try expect(journal.record(restored, counts: [6]), "Save actual completed amount")
+            try expect(restored.completed == [6], "Summary should reflect the corrected amount on reopen")
+            try expect(!journal.record(session, counts: [7]), "Prevent duplicates by run ID")
+            let saved = TrainingJournal(defaults: defaults).records
+            try expect(saved.count == 1 && saved[0].items[0].count == 6 && saved[0].seconds == 9, "Persist corrected amount and elapsed")
+            try expect(journal.snapshot(id: x.id) == nil, "Confirmed workouts are no longer pending")
+            journal.clear()
+            try expect(!journal.record(restored, counts: [6]), "Clearing history cannot make a recorded run pending again")
+            try expect(TrainingJournal(defaults: defaults).records.isEmpty, "Clear history")
+        }
+        print("PASS skipped time, manual correction, single confirmation and clear history")
+    }
+
+    @MainActor
+    private static func testStudioPreferences() throws {
+        try withDefaults { defaults in
+            let studio = FlipCountSettings(defaults: defaults)
+            try expect(studio.exercises.count == 6 && studio.plans.count == 2, "New library presets")
+            try expect(studio.options.theme == .light && !studio.options.sound, "Light and silent by default")
+            studio.options.theme = .system
+            studio.options.layout = .mini
+            studio.options.flip = false
+            studio.options.sound = true
+            let restored = StudioOptions(defaults: defaults)
+            try expect(restored.theme == .system && restored.layout == .mini && !restored.flip && restored.sound,
+                       "Restore presentation settings")
+        }
+        print("PASS fresh install and appearance persistence")
     }
 }

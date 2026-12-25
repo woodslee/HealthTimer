@@ -1,10 +1,3 @@
-//
-//  HealthTimerApp.swift
-//  HealthTimer
-//
-//  Created by wl on 2026/5/26.
-//
-
 import SwiftUI
 
 @main
@@ -12,22 +5,24 @@ struct HealthTimerApp: App {
     @State private var settings = FlipCountSettings()
 
     var body: some Scene {
-        WindowGroup("功能", id: "launcher") {
+        Window("训练中心", id: "launcher") {
             LauncherView(settings: settings)
+                .preferredColorScheme(settings.options.theme.colorScheme)
         }
-        .defaultSize(width: 520, height: settings.exercises.count > 4 ? 454 : 342)
+        .defaultSize(width: 800, height: 576)
+        .windowResizability(.contentMinSize)
 
-        WindowGroup("计时器", id: "timer") {
-            TimerContentView()
+        WindowGroup("翻页时钟", id: "timer") {
+            TimerContentView(settings: settings)
+                .preferredColorScheme(settings.options.theme.colorScheme)
         }
         .defaultSize(width: 560, height: 240)
-        .windowResizability(.automatic)
 
         WindowGroup("训练", id: "exercise", for: UUID.self) { $id in
             ExerciseWindow(settings: settings, id: id)
         }
-        .defaultSize(width: 560, height: 320)
-        .windowResizability(.automatic)
+        .defaultSize(width: 760, height: 510)
+        .windowResizability(.contentMinSize)
         .commandsRemoved()
     }
 }
@@ -35,15 +30,21 @@ struct HealthTimerApp: App {
 private struct ExerciseWindow: View {
     let settings: FlipCountSettings
     let id: UUID?
+    @State private var session: FlipCountSession?
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        if let id, let exercise = settings.exercise(id: id) {
-            FlipCountView(settings: settings, template: exercise)
-                .id(id)
-                .navigationTitle(exercise.name)
+        if let id, let workout = settings.workout(id: id) {
+            Group {
+                if let session {
+                    FlipCountView(settings: settings, template: workout, session: session)
+                        .id(id)
+                } else {
+                    Color.clear.onAppear { session = settings.session(for: id) }
+                }
+            }
+            .navigationTitle(workout.name)
         } else {
-            // 关闭已删除动作的窗口，包括系统恢复的旧窗口。
             Color.clear.onAppear { dismiss() }
         }
     }

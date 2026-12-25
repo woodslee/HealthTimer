@@ -6,7 +6,8 @@
 import SwiftUI
 
 struct TimerContentView: View {
-    @State private var settings = FlipClockSettings()
+    let settings: FlipCountSettings
+    @Environment(\.colorScheme) private var scheme
     @State private var showSettings = false
 
     private static let timeFormatter: DateFormatter = {
@@ -19,7 +20,7 @@ struct TimerContentView: View {
         TimelineView(.periodic(from: .now, by: 1)) { context in
             FlipClockView(
                 timeString: Self.timeFormatter.string(from: context.date),
-                settings: settings
+                settings: StudioPalette(scheme).display(settings, clock: true)
             )
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .contentShape(Rectangle())
@@ -27,14 +28,20 @@ struct TimerContentView: View {
                 showSettings = true
             }
         }
-        .sheet(isPresented: $showSettings) {
-            ColorOnlySettingsView(settings: settings)
+        .frame(minWidth: 320, minHeight: 135)
+        .overlay(alignment: .topTrailing) {
+            StudioButton("时钟设置", symbol: "gearshape") { showSettings = true }
+                .foregroundStyle(StudioPalette(scheme).display(settings, clock: true).foregroundColor.opacity(0.7))
+                .padding(3)
         }
-        .preventIdleSleepWhilePresented()
+        .sheet(isPresented: $showSettings) {
+            ColorOnlySettingsView(settings: settings.clock, studio: settings)
+        }
+        .preventIdleSleep(while: settings.options.keepClockAwake)
     }
 }
 
 #Preview {
-    TimerContentView()
+    TimerContentView(settings: FlipCountSettings())
         .frame(width: 560, height: 240)
 }

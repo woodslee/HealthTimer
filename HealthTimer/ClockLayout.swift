@@ -26,9 +26,9 @@ enum ClockLayout {
         let usableHeight = size.height * fill
         let usableWidth = size.width * fill
 
-        let digitAspect: CGFloat = 0.62
-        let colonAspect: CGFloat = 0.35 * 0.28
-        let spacingRatio: CGFloat = 0.12
+        let digitAspect: CGFloat = 0.72
+        let colonAspect: CGFloat = 0.1
+        let spacingRatio: CGFloat = 0.075
         let gapCount = max(0, digitCount + colonCount - 1)
 
         let widthPerHeight =
@@ -53,9 +53,9 @@ enum ClockLayout {
             digitCount: digitCount,
             colonCount: 0
         )
-        let spacing = digitHeight * 0.12
+        let spacing = digitHeight * 0.075
         let totalWidth =
-            CGFloat(digitCount) * digitHeight * 0.62 +
+            CGFloat(digitCount) * digitHeight * 0.72 +
             CGFloat(max(0, digitCount - 1)) * spacing
         let fill = fillRatio(fontSize: fontSize)
         let maxByHeight = size.height * fill
