@@ -139,6 +139,10 @@ final class TrainingJournal {
         }
     }
 
+    func records(on date: Date, calendar: Calendar = .current) -> [TrainingRecord] {
+        records.filter { calendar.isDate($0.timestamp, inSameDayAs: date) }
+    }
+
     @discardableResult
     func record(_ session: FlipCountSession, counts: [Int]) -> Bool {
         guard let workout = session.workout, session.phase == .finished, !session.recorded,
@@ -149,11 +153,23 @@ final class TrainingJournal {
                                    seconds: Int(ceil(session.elapsed)), items: zip(workout.exercises, counts).map {
             TrainingRecord.Item(name: $0.name, timed: $0.isTimed, interval: $0.mode == .interval, count: $1)
         })
-        let list = [entry] + records
+        guard persist([entry] + records) else { return false }
+        session.markRecorded(counts: counts)
+        return true
+    }
+
+    @discardableResult
+    func delete(id: UUID) -> Bool {
+        guard let index = records.firstIndex(where: { $0.id == id }) else { return false }
+        var remaining = records
+        remaining.remove(at: index)
+        return persist(remaining)
+    }
+
+    private func persist(_ list: [TrainingRecord]) -> Bool {
         guard let data = try? JSONEncoder().encode(list) else { return false }
         defaults.set(data, forKey: key)
         records = list
-        session.markRecorded(counts: counts)
         return true
     }
 

@@ -162,17 +162,26 @@ struct BreakReadout: View {
     let accent: Color
     let compact: Bool
 
+    private var title: String {
+        guard session.phase != .transitioning, let exercise = session.exercise, let set = session.upcomingSet else {
+            return "切换动作"
+        }
+        let unit = exercise.mode == .interval ? "轮" : "组"
+        return "准备第\(set)/\(exercise.totalSets)\(unit)"
+    }
+
     var body: some View {
         VStack(spacing: compact ? 9 : 18) {
-            Text(session.phase == .preparing ? "准备" : session.phase == .resting ? "组间休息" : "切换动作")
+            Text(title)
                 .font(.system(size: compact ? 14 : 21, weight: .semibold))
+                .monospacedDigit()
             GeometryReader { geo in
                 RestCountdownRingView(seconds: Int(ceil(session.remaining)), progress: session.countdownProgress,
                                       diameter: min(geo.size.width, geo.size.height) * 0.90,
                                       foregroundColor: accent, trackColor: accent.opacity(0.15))
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
-            if let next = session.upcomingExercise, let set = session.upcomingSet {
+            if session.phase == .transitioning, let next = session.upcomingExercise, let set = session.upcomingSet {
                 let target = next.isTimed ? next.repDuration.lengthText : "\(next.repsPerSet) 次"
                 Text("接下来　\(next.name) · 第 \(set) \(next.mode == .interval ? "轮" : "组") · \(target)")
                     .font(.system(size: compact ? 13 : 16, weight: .medium))

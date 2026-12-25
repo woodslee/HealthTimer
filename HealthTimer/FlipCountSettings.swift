@@ -225,6 +225,12 @@ final class FlipCountSettings {
         return created
     }
 
+    func discardProgress(for id: UUID, runID: UUID) {
+        // 确认框打开期间，另一个窗口可能已经保存结果或开始了新一轮。
+        guard let session = sessions[id], session.runID == runID, !session.recorded else { return }
+        session.reset()
+    }
+
     func workout(id: UUID) -> Workout? {
         if let exercise = exercise(id: id) { return Workout(exercise) }
         return plans.first { $0.id == id }?.workout(in: exercises)

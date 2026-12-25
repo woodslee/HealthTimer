@@ -23,6 +23,7 @@ struct FlipDisplaySettings {
 struct FlipNumberDisplayView: View {
     let displayString: String
     let settings: FlipDisplaySettings
+    let layout: ClockLayout
     var digitCount: Int
     var colonCount: Int
     /// 时钟可以单独关闭秒个位的翻页动画。
@@ -44,6 +45,7 @@ struct FlipNumberDisplayView: View {
     ) {
         self.displayString = displayString
         self.settings = FlipDisplaySettings(from: settings)
+        self.layout = .clock
         self.digitCount = digitCount
         self.colonCount = colonCount
         self.animateLastDigit = animateLastDigit
@@ -54,10 +56,12 @@ struct FlipNumberDisplayView: View {
         settings: FlipDisplaySettings,
         digitCount: Int,
         colonCount: Int = 0,
-        animateLastDigit: Bool = true
+        animateLastDigit: Bool = true,
+        layout: ClockLayout = .training
     ) {
         self.displayString = displayString
         self.settings = settings
+        self.layout = layout
         self.digitCount = digitCount
         self.colonCount = colonCount
         self.animateLastDigit = animateLastDigit
@@ -65,19 +69,19 @@ struct FlipNumberDisplayView: View {
 
     var body: some View {
         GeometryReader { geometry in
-            let digitHeight = ClockLayout.flipDigitHeight(
+            let digitHeight = layout.flipDigitHeight(
                 in: geometry.size,
                 fontSize: settings.fontSize,
                 digitCount: digitCount,
                 colonCount: colonCount
             )
-            let spacing = digitHeight * 0.075
+            let spacing = digitHeight * ClockLayout.spacingRatio
 
             HStack(spacing: spacing) {
                 ForEach(Array(displayString.enumerated()), id: \.offset) { index, char in
                     if char == ":" {
                         FlipColonView(foreground: settings.foregroundColor)
-                            .frame(width: digitHeight * 0.1, height: digitHeight)
+                            .frame(width: digitHeight * ClockLayout.colonAspect, height: digitHeight)
                     } else {
                         FlipDigitView(
                             character: char,
@@ -85,7 +89,7 @@ struct FlipNumberDisplayView: View {
                             cardColor: settings.cardColor,
                             animatesFlip: settings.animate && (animateLastDigit || index != lastDigitIndex)
                         )
-                        .frame(width: digitHeight * 0.72, height: digitHeight)
+                        .frame(width: digitHeight * layout.digitAspect, height: digitHeight)
                     }
                 }
             }

@@ -30,7 +30,7 @@ struct ColorOnlySettingsView: View {
                     .frame(width: 40, alignment: .trailing)
             }
 
-            Text("500 时尽量填满窗口")
+            Text("最大字号下，时钟两侧仍会保留空白。")
                 .font(.caption)
                 .foregroundStyle(.secondary)
 

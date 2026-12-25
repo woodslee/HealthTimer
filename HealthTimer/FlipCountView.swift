@@ -25,7 +25,7 @@ struct FlipCountView: View {
 
     private var palette: StudioPalette { StudioPalette(scheme) }
     private var exercise: ExerciseTemplate { session.exercise ?? template.exercises[0] }
-    private var accent: Color { session.isRest ? palette.rest : palette.accent }
+    private var accent: Color { session.phase == .transitioning ? palette.rest : palette.accent }
     private var controlsHidden: Bool { layout == .focus && session.running && hidden }
     private var cue: [Int] { [session.index, session.currentSet, session.currentRep, session.stageIndex] }
 
@@ -38,10 +38,8 @@ struct FlipCountView: View {
                     .padding(.horizontal, compact ? 12 : 22)
                     .frame(height: compact ? 42 : 57)
                 if session.phase == .finished {
-                    TrainingSummaryView(settings: settings, session: session, compact: compact) {
-                        session.start(template)
-                    }
-                    .id(session.runID)
+                    TrainingSummaryView(settings: settings, session: session, compact: compact)
+                        .id(session.runID)
                 } else {
                     Group {
                         if session.upcomingSet != nil {
@@ -167,7 +165,7 @@ struct FlipCountView: View {
             .allowsHitTesting(!controlsHidden)
         }
         .overlay {
-            if session.phase != .finished {
+            if session.phase == .idle || session.phase == .counting {
                 Text("第 \(session.currentSet) / \(exercise.totalSets) \(exercise.mode == .interval ? "轮" : "组")")
                     .font(.system(size: compact ? 14 : 18, weight: .semibold)).monospacedDigit()
             }

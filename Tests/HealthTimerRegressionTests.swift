@@ -27,6 +27,8 @@ struct HealthTimerRegressionTests {
             try testPlanClock()
             try testInterruptedPlan()
             try testTrainingJournal()
+            try testSingleRecordDeletion()
+            try testDiscardTrainingProgress()
             try testStudioPreferences()
             print("All regression checks passed.")
         } catch {
@@ -546,6 +548,76 @@ struct HealthTimerRegressionTests {
             try expect(TrainingJournal(defaults: defaults).records.isEmpty, "Clear history")
         }
         print("PASS skipped time, manual correction, single confirmation and clear history")
+    }
+
+    @MainActor
+    private static func testSingleRecordDeletion() throws {
+        try withDefaults { defaults in
+            var calendar = Calendar(identifier: .gregorian)
+            calendar.timeZone = TimeZone(secondsFromGMT: 8 * 3600)!
+            let midnight = calendar.startOfDay(for: Date(timeIntervalSince1970: 1_800_000_000))
+            func entry(_ offset: Double, _ duration: Int) -> TrainingRecord {
+                TrainingRecord(id: UUID(), name: "深蹲", timestamp: midnight.addingTimeInterval(offset),
+                               seconds: duration, items: [.init(name: "深蹲", timed: false, interval: nil, count: 8)])
+            }
+            let newest = entry(10, 25)
+            let target = entry(10, 25)
+            let first = entry(0, 15)
+            let yesterday = entry(-1, 60)
+            let fixture = [newest, target, first, yesterday]
+            defaults.set(try JSONEncoder().encode(fixture), forKey: "studio.history.v1")
+            let journal = TrainingJournal(defaults: defaults)
+            @MainActor func today() -> [TrainingRecord] { journal.records(on: midnight, calendar: calendar) }
+            try expect(today().count == 3, "Today must start at local midnight")
+            try expect(journal.delete(id: target.id), "Delete the selected entry even when another looks identical")
+            try expect(!journal.delete(id: target.id), "Repeated deletion must leave surrounding entries intact")
+            try expect(today().map(\.id) == [newest.id, first.id] && today().reduce(0) { $0 + $1.seconds } == 40,
+                       "Daily list, count and duration should immediately reflect deletion")
+            try expect(TrainingJournal(defaults: defaults).records.map(\.id) == [newest.id, first.id, yesterday.id],
+                       "Deleting a single row preserves order and persists on relaunch")
+            try expect(journal.delete(id: yesterday.id) && today().count == 2, "Older deletion cannot change today's total")
+            try expect(journal.delete(id: newest.id) && journal.delete(id: first.id), "Delete through last row")
+            try expect(today().isEmpty && TrainingJournal(defaults: defaults).records.isEmpty, "Persist empty history")
+        }
+        print("PASS single record deletion, identical rows, daily totals, local midnight and persistence")
+    }
+
+    @MainActor
+    private static func testDiscardTrainingProgress() throws {
+        try withDefaults { defaults in
+            let studio = FlipCountSettings(defaults: defaults)
+            let exercise = studio.exercises[0]
+            let plan = studio.plans[0].workout(in: studio.exercises)!
+            let session = studio.session(for: exercise.id)
+            let other = studio.session(for: plan.id)
+            other.start(plan)
+            other.pause()
+            defer { other.reset() }
+            session.start(exercise)
+            let previous = session.runID
+            studio.discardProgress(for: exercise.id, runID: previous)
+            try expect(session.phase == .idle && studio.journal.snapshot(id: exercise.id) == nil,
+                       "Stopping an active row removes its checkpoint")
+            session.start(exercise)
+            session.pause()
+            studio.discardProgress(for: exercise.id, runID: previous)
+            try expect(session.isPaused && session.isActive, "A stale confirmation must not affect a replacement run")
+            while session.isActive { session.skip() }
+            try expect(studio.journal.record(session, counts: [4]), "Save one run")
+            let saved = session.runID
+            session.start(exercise)
+            session.pause()
+            while session.isActive { session.skip() }
+            try expect(studio.journal.delete(id: saved) && studio.journal.snapshot(id: exercise.id)?.runID == session.runID,
+                       "A history deletion must not affect pending progress for the same workout")
+            studio.discardProgress(for: exercise.id, runID: session.runID)
+            let reopened = FlipCountSettings(defaults: defaults)
+            try expect(reopened.sessions[exercise.id] == nil && reopened.sessions[plan.id]?.runID == other.runID,
+                       "Discard only the chosen pending result")
+            try expect(reopened.exercise(id: exercise.id) == exercise && reopened.workout(id: plan.id) == plan,
+                       "Keep templates and plans intact")
+        }
+        print("PASS isolated progress deletion, stale confirmation and independent history")
     }
 
     @MainActor

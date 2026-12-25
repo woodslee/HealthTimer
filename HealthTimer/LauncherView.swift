@@ -8,7 +8,9 @@ struct LauncherView: View {
     @State private var editingPlan: TrainingPlan?
     @State private var showingSettings = false
     @State private var createdID: UUID?
-    @State private var pendingDeletion: Workout?
+    @State private var pendingDeletion: Deletion?
+    @State private var showToday = true
+    @State private var deletionFailed = false
     @State private var clearHistory = false
     @State private var dropTarget: UUID?
 
@@ -17,6 +19,32 @@ struct LauncherView: View {
         let exercise: ExerciseTemplate
         let creating: Bool
         var id: UUID { exercise.id }
+    }
+
+    private enum Deletion {
+        case workout(Workout)
+        case progress(Workout, runID: UUID)
+        case record(TrainingRecord)
+
+        var title: String {
+            switch self {
+            case .workout(let workout): "删除「\(workout.name)」？"
+            case .progress(let workout, _): "删除「\(workout.name)」的本轮进度？"
+            case .record(let record): "删除「\(record.name)」的这条训练记录？"
+            }
+        }
+
+        var message: String {
+            switch self {
+            case .workout:
+                return "会关闭对应窗口并清除当前进度。已保存的训练记录不受影响。"
+            case .progress:
+                return "本轮训练将重置，未保存的进度和完成量将被清除。动作、计划和历史记录都会保留。"
+            case .record(let record):
+                let date = record.timestamp.formatted(date: .abbreviated, time: .standard)
+                return "\(date) · 用时 \(Double(record.seconds).clockText)\n删除后无法恢复。"
+            }
+        }
     }
 
     private var palette: StudioPalette { StudioPalette(scheme) }
@@ -85,15 +113,22 @@ struct LauncherView: View {
             }
         }
         .sheet(item: $editingPlan) { plan in PlanEditor(settings: settings, plan: plan) }
-        .alert("删除「\(pendingDeletion?.name ?? "")」？", isPresented: Binding(
+        .alert(pendingDeletion?.title ?? "", isPresented: Binding(
             get: { pendingDeletion != nil },
             set: { if !$0 { pendingDeletion = nil } }
-        ), presenting: pendingDeletion) { workout in
+        ), presenting: pendingDeletion) { target in
             Button("取消", role: .cancel) {}
-            Button("删除", role: .destructive) { settings.delete(workout.id) }
-        } message: { _ in
-            Text("会关闭对应窗口并清除当前进度。已保存的训练记录不受影响。")
-        }
+            Button("删除", role: .destructive) {
+                switch target {
+                case .workout(let workout): settings.delete(workout.id)
+                case .progress(let workout, let runID): settings.discardProgress(for: workout.id, runID: runID)
+                case .record(let record): deletionFailed = !settings.journal.delete(id: record.id)
+                }
+            }
+        } message: { target in Text(target.message) }
+        .alert("未能删除该条记录", isPresented: $deletionFailed) {
+            Button("好") {}
+        } message: { Text("请检查记录是否仍在列表中，然后重试。") }
         .alert("清空全部训练记录？", isPresented: $clearHistory) {
             Button("取消", role: .cancel) {}
             Button("清空", role: .destructive) { settings.journal.clear() }
@@ -120,24 +155,50 @@ struct LauncherView: View {
     }
 
     private var actions: some View {
-        HStack {
-            TimelineView(.periodic(from: .now, by: 60)) { context in
-                let today = settings.journal.records.filter { Calendar.current.isDate($0.timestamp, inSameDayAs: context.date) }
-                HStack(spacing: 7) {
-                    Image(systemName: "flame.fill").foregroundStyle(palette.accent)
-                    Text("今日训练").fontWeight(.medium)
-                    Text("\(today.count) 次  ·  \(Double(today.reduce(0) { $0 + $1.seconds }).clockText)")
-                        .monospacedDigit().foregroundStyle(.secondary)
+        TimelineView(.periodic(from: .now, by: 60)) { context in
+            let today = settings.journal.records(on: context.date)
+            let canExpand = section != .history && !today.isEmpty
+            VStack(alignment: .leading, spacing: 12) {
+                HStack {
+                    let summary = HStack(spacing: 7) {
+                        Image(systemName: "flame.fill").foregroundStyle(palette.accent)
+                        Text("今日训练").fontWeight(.medium)
+                        Text("\(today.count) 次  ·  \(Double(today.reduce(0) { $0 + $1.seconds }).clockText)")
+                            .monospacedDigit().foregroundStyle(.secondary)
+                    }
+                    .font(.system(size: 14))
+                    if canExpand {
+                        Button { showToday.toggle() } label: {
+                            HStack {
+                                summary
+                                Image(systemName: showToday ? "chevron.up" : "chevron.down")
+                                    .font(.caption.bold()).foregroundStyle(.secondary)
+                            }
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .help(showToday ? "收起今日记录" : "展开今日记录")
+                    } else {
+                        summary
+                    }
+                    Spacer()
+                    if section == .history {
+                        Button("清空记录", role: .destructive) { clearHistory = true }
+                            .disabled(settings.journal.records.isEmpty)
+                    } else {
+                        Button(section == .exercises ? "添加动作" : "新建计划", systemImage: "plus", action: add)
+                            .buttonStyle(.borderedProminent).controlSize(.large)
+                    }
                 }
-                .font(.system(size: 14))
-            }
-            Spacer()
-            if section == .history {
-                Button("清空记录", role: .destructive) { clearHistory = true }
-                    .disabled(settings.journal.records.isEmpty)
-            } else {
-                Button(section == .exercises ? "添加动作" : "新建计划", systemImage: "plus", action: add)
-                    .buttonStyle(.borderedProminent).controlSize(.large)
+                if canExpand && showToday {
+                    LazyVStack(spacing: 0) {
+                        ForEach(today) { record in
+                            if record.id != today.first?.id { Divider().padding(.horizontal, 14) }
+                            recordRow(record, compact: true)
+                        }
+                    }
+                    .background(palette.surface, in: RoundedRectangle(cornerRadius: 14))
+                }
             }
         }
     }
@@ -147,23 +208,30 @@ struct LauncherView: View {
         let number = session.upcomingSet ?? session.currentSet
         let unit = current.mode == .interval ? "轮" : "组"
         let title = session.phase == .finished ? "确认记录" : session.isPaused ? "继续训练" : "返回训练"
-        return Button { openWindow(id: "exercise", value: workout.id) } label: {
-            HStack(spacing: 12) {
-                Image(systemName: current.icon.rawValue).font(.title2)
-                Text(workout.name).fontWeight(.semibold).lineLimit(1)
-                if session.phase != .finished {
-                    Text((workout.isPlan ? current.name + " · " : "") + "第 \(number) / \(current.totalSets) \(unit)")
-                        .lineLimit(1).foregroundStyle(.secondary)
+        return HStack(spacing: 10) {
+            Button { openWindow(id: "exercise", value: workout.id) } label: {
+                HStack(spacing: 12) {
+                    Image(systemName: current.icon.rawValue).font(.title2)
+                    Text(workout.name).fontWeight(.semibold).lineLimit(1)
+                    if session.phase != .finished {
+                        Text((workout.isPlan ? current.name + " · " : "") + "第 \(number) / \(current.totalSets) \(unit)")
+                            .lineLimit(1).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Label(title, systemImage: "arrow.right.circle.fill").fontWeight(.semibold).fixedSize()
                 }
-                Spacer()
-                Label(title, systemImage: "arrow.right.circle.fill").fontWeight(.semibold).fixedSize()
+                .padding(.vertical, 12)
+                .foregroundStyle(palette.accent)
+                .contentShape(Rectangle())
             }
-            .foregroundStyle(palette.accent)
-            .padding(.horizontal, 16).padding(.vertical, 12)
-            .background(palette.accent.opacity(0.10), in: RoundedRectangle(cornerRadius: 14))
-            .contentShape(Rectangle())
+            .buttonStyle(.plain)
+            StudioButton("删除「\(workout.name)」的本轮进度", symbol: "trash") {
+                pendingDeletion = .progress(workout, runID: session.runID)
+            }
+            .foregroundStyle(.secondary)
         }
-        .buttonStyle(.plain)
+        .padding(.leading, 16).padding(.trailing, 10)
+        .background(palette.accent.opacity(0.10), in: RoundedRectangle(cornerRadius: 14))
     }
 
     private var history: some View {
@@ -174,22 +242,43 @@ struct LauncherView: View {
                     .padding(.vertical, 60)
             }
             ForEach(settings.journal.records) { record in
-                HStack(spacing: 14) {
-                    Image(systemName: "checkmark.circle.fill").foregroundStyle(palette.accent).font(.title2)
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text(record.name).font(.headline)
-                        Text(record.detail).foregroundStyle(.secondary)
-                    }
-                    Spacer()
-                    VStack(alignment: .trailing, spacing: 6) {
-                        Text(Double(record.seconds).clockText).monospacedDigit().fontWeight(.semibold)
-                        Text(record.timestamp.formatted(date: .abbreviated, time: .shortened))
-                            .font(.caption).foregroundStyle(.secondary)
-                    }
-                }
-                .padding(16).background(palette.surface, in: RoundedRectangle(cornerRadius: 14))
+                recordRow(record, compact: false)
+                    .background(palette.surface, in: RoundedRectangle(cornerRadius: 14))
             }
         }
+    }
+
+    private func recordRow(_ record: TrainingRecord, compact: Bool) -> some View {
+        let timestamp = record.timestamp.formatted(date: compact ? .omitted : .abbreviated, time: .shortened)
+        let duration = Double(record.seconds).clockText
+        return HStack(spacing: 12) {
+            Image(systemName: "checkmark.circle.fill").foregroundStyle(palette.accent)
+                .font(compact ? .body : .title2)
+            if compact {
+                Text(record.name).font(.headline).lineLimit(1)
+                Text(record.detail).foregroundStyle(.secondary).lineLimit(1).help(record.detail)
+                Spacer()
+                Text(timestamp).foregroundStyle(.secondary).fixedSize()
+                Text(duration).monospacedDigit().fontWeight(.semibold).fixedSize()
+            } else {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(record.name).font(.headline)
+                    Text(record.detail).foregroundStyle(.secondary)
+                }
+                Spacer()
+                VStack(alignment: .trailing, spacing: 6) {
+                    Text(duration).monospacedDigit().fontWeight(.semibold)
+                    Text(timestamp).font(.caption).foregroundStyle(.secondary)
+                }
+                .fixedSize()
+            }
+            StudioButton("删除「\(record.name)」\(timestamp) 的训练记录", symbol: "trash") {
+                pendingDeletion = .record(record)
+            }
+            .foregroundStyle(.secondary)
+        }
+        .padding(.leading, 16).padding(.trailing, 10)
+        .padding(.vertical, compact ? 6 : 14)
     }
 
     private func add() {
@@ -234,6 +323,12 @@ struct LauncherView: View {
 
     @ViewBuilder private func management(_ workout: Workout) -> some View {
         let id = workout.id
+        if let session = settings.sessions[id], session.phase == .finished, !session.recorded {
+            Button("放弃待确认记录…", systemImage: "xmark.circle", role: .destructive) {
+                pendingDeletion = .progress(workout, runID: session.runID)
+            }
+            Divider()
+        }
         if let exercise = settings.exercise(id: id) {
             Button("编辑动作…", systemImage: "slider.horizontal.3") {
                 editor = Editor(exercise: exercise, creating: false)
@@ -261,7 +356,7 @@ struct LauncherView: View {
             Button("请先从「\(plan.name)」移除此动作") {}.disabled(true)
         } else {
             Button(workout.isPlan ? "删除计划…" : "删除动作…", systemImage: "trash", role: .destructive) {
-                pendingDeletion = workout
+                pendingDeletion = .workout(workout)
             }
         }
     }

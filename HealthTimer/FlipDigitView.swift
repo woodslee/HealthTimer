@@ -37,7 +37,6 @@ struct FlipDigitView: View {
             .overlay(shape.strokeBorder(foreground.opacity(0.10), lineWidth: 1))
             .shadow(color: .black.opacity(0.10), radius: size.height * 0.032, y: size.height * 0.018)
         }
-        .aspectRatio(0.72, contentMode: .fit)
         .onChange(of: character) { old, _ in
             transition += 1
             previous = animatesFlip && !reduceMotion ? old : nil
@@ -85,6 +84,5 @@ struct FlipColonView: View {
             .foregroundStyle(foreground.opacity(0.8))
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .aspectRatio(0.1, contentMode: .fit)
     }
 }

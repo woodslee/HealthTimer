@@ -15,7 +15,8 @@ struct FlipClockView: View {
             settings: settings,
             digitCount: 6,
             colonCount: 2,
-            animateLastDigit: false
+            animateLastDigit: false,
+            layout: .clock
         )
     }
 }
