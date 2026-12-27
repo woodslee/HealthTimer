@@ -10,13 +10,8 @@ struct FlipClockView: View {
     let settings: FlipDisplaySettings
 
     var body: some View {
-        FlipNumberDisplayView(
-            displayString: timeString,
-            settings: settings,
-            digitCount: 6,
-            colonCount: 2,
-            animateLastDigit: false,
-            layout: .clock
-        )
+        FlipNumberDisplayView(displayString: timeString, settings: settings, layout: .clock)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(timeString)
     }
 }

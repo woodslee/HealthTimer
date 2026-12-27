@@ -21,75 +21,40 @@ struct FlipDisplaySettings {
 }
 
 struct FlipNumberDisplayView: View {
-    let displayString: String
+    let elements: [String]
     let settings: FlipDisplaySettings
     let layout: ClockLayout
-    var digitCount: Int
-    var colonCount: Int
-    /// 时钟可以单独关闭秒个位的翻页动画。
-    var animateLastDigit: Bool
 
-    private var lastDigitIndex: Int? {
-        guard !animateLastDigit else { return nil }
-        return Array(displayString.enumerated())
-            .compactMap { index, char in char.isNumber ? index : nil }
-            .last
-    }
-
-    init(
-        displayString: String,
-        settings: FlipClockSettings,
-        digitCount: Int = 6,
-        colonCount: Int = 2,
-        animateLastDigit: Bool = false
-    ) {
-        self.displayString = displayString
-        self.settings = FlipDisplaySettings(from: settings)
-        self.layout = .clock
-        self.digitCount = digitCount
-        self.colonCount = colonCount
-        self.animateLastDigit = animateLastDigit
-    }
-
-    init(
-        displayString: String,
-        settings: FlipDisplaySettings,
-        digitCount: Int,
-        colonCount: Int = 0,
-        animateLastDigit: Bool = true,
-        layout: ClockLayout = .training
-    ) {
-        self.displayString = displayString
+    init(displayString: String, settings: FlipDisplaySettings, layout: ClockLayout = .training) {
+        self.elements = layout.elements(for: displayString)
         self.settings = settings
         self.layout = layout
-        self.digitCount = digitCount
-        self.colonCount = colonCount
-        self.animateLastDigit = animateLastDigit
     }
 
     var body: some View {
         GeometryReader { geometry in
-            let digitHeight = layout.flipDigitHeight(
+            let colonCount = elements.filter { $0 == ":" }.count
+            let height = layout.cardHeight(
                 in: geometry.size,
                 fontSize: settings.fontSize,
-                digitCount: digitCount,
+                cardCount: elements.count - colonCount,
                 colonCount: colonCount
             )
-            let spacing = digitHeight * ClockLayout.spacingRatio
 
-            HStack(spacing: spacing) {
-                ForEach(Array(displayString.enumerated()), id: \.offset) { index, char in
-                    if char == ":" {
+            HStack(spacing: height * ClockLayout.spacingRatio) {
+                ForEach(elements.indices, id: \.self) { index in
+                    if elements[index] == ":" {
                         FlipColonView(foreground: settings.foregroundColor)
-                            .frame(width: digitHeight * ClockLayout.colonAspect, height: digitHeight)
+                            .frame(width: height * ClockLayout.colonAspect, height: height)
                     } else {
                         FlipDigitView(
-                            character: char,
+                            digits: elements[index],
                             foreground: settings.foregroundColor,
                             cardColor: settings.cardColor,
-                            animatesFlip: settings.animate && (animateLastDigit || index != lastDigitIndex)
+                            animatesFlip: settings.animate,
+                            animateLastDigit: layout != .clock || index != elements.count - 1
                         )
-                        .frame(width: digitHeight * layout.digitAspect, height: digitHeight)
+                        .frame(width: height * layout.cardAspect, height: height)
                     }
                 }
             }

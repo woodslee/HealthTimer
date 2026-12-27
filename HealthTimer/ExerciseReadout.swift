@@ -17,7 +17,7 @@ struct ExerciseReadout: View {
                 ActiveProgress(exercise: exercise, session: session, accent: accent, compact: compact)
                     .frame(height: compact ? 7 : 11)
             } else {
-                FlipNumberDisplayView(displayString: session.displayString, settings: appearance, digitCount: 3)
+                FlipNumberDisplayView(displayString: session.displayString, settings: appearance)
                     .accessibilityElement(children: .ignore)
                     .accessibilityLabel("第 \(session.currentRep) 次")
                 RepetitionProgress(current: session.currentRep, total: exercise.repsPerSet, accent: accent, compact: compact)
@@ -53,7 +53,7 @@ private struct TimedDigits: View {
 
     var body: some View {
         let seconds = session.phase == .idle ? exercise.repDuration : session.remaining
-        FlipNumberDisplayView(displayString: seconds.clockText, settings: appearance, digitCount: 4, colonCount: 1)
+        FlipNumberDisplayView(displayString: seconds.clockText, settings: appearance)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("剩余 \(Int(ceil(seconds))) 秒")
     }

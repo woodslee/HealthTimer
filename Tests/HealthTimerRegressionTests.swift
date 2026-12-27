@@ -16,6 +16,7 @@ struct HealthTimerRegressionTests {
             try testExerciseLibrary()
             try testLauncherMigrationAndOrdering()
             try testIndependentWorkouts()
+            try testClockCards()
             try testThreeDigitDisplay()
             try testUpcomingSetCountdown()
             try testStageTiming()
@@ -229,6 +230,25 @@ struct HealthTimerRegressionTests {
                        "Renaming one workout keeps both window IDs and their independent settings")
         }
         print("PASS independent workout snapshots and live template edits")
+    }
+
+    @MainActor
+    private static func testClockCards() throws {
+        let clock = ClockLayout.clock
+        try expect(clock.cardAspect == 1, "Each clock card must be square")
+        try expect(ClockLayout.training.cardAspect == 0.72, "Keep training cards in their original portrait format")
+        try expect(clock.elements(for: "08:09:01") == ["08", ":", "09", ":", "01"], "Preserve leading zeros in each card")
+        try expect(clock.elements(for: "00:00:00") == ["00", ":", "00", ":", "00"], "Keep three separate cards at midnight")
+        try expect(ClockLayout.training.elements(for: "006") == ["0", "0", "6"], "Reps keep individual cards")
+        try expect(ClockLayout.training.elements(for: "00:45") == ["0", "0", ":", "4", "5"], "Timed exercises keep individual cards")
+        for size in [CGSize(width: 320, height: 135), CGSize(width: 400, height: 135),
+                     CGSize(width: 560, height: 240), CGSize(width: 990, height: 174)] {
+            let height = clock.cardHeight(in: size, fontSize: 500, cardCount: 3, colonCount: 2)
+            let width = height * (3 * clock.cardAspect + 2 * ClockLayout.colonAspect + 4 * ClockLayout.spacingRatio)
+            try expect(width <= size.width * 0.88 + 0.001 && height <= size.height, "Keep side margins at maximum size")
+            try expect((size.width - width) / 2 >= 32 - 0.001, "Keep clock cards clear of the settings button")
+        }
+        print("PASS three square clock cards, leading zeros, maximum width and separate training digits")
     }
 
     @MainActor
