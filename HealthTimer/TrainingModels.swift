@@ -77,7 +77,7 @@ struct Workout: Codable, Equatable, Identifiable {
 }
 
 enum StudioTheme: String, CaseIterable { case light = "浅色", dark = "深色", system = "跟随系统" }
-enum StudioLayout: String, CaseIterable { case normal = "标准", focus = "专注", mini = "迷你" }
+enum StudioLayout: String, CaseIterable, Codable { case normal = "标准", focus = "专注", mini = "迷你" }
 
 @Observable @MainActor
 final class StudioOptions {

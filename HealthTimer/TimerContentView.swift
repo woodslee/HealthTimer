@@ -30,6 +30,7 @@ struct TimerContentView: View {
             }
         }
         .frame(minWidth: 320, minHeight: 135)
+        .background(ChildWindowPlacement(settings: settings, workoutID: nil))
         .overlay(alignment: .topTrailing) {
             StudioButton("时钟设置", symbol: "gearshape") { showSettings = true }
                 .foregroundStyle(StudioPalette(scheme).display(settings, clock: true).foregroundColor.opacity(0.7))

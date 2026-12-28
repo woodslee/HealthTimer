@@ -236,6 +236,25 @@ final class FlipCountSettings {
         return plans.first { $0.id == id }?.workout(in: exercises)
     }
 
+    // 时钟共享一个位置，动作和计划按各自的固定 ID 保存，改名后仍然有效。
+    private func windowKey(_ workoutID: UUID?) -> String {
+        "studio.window." + (workoutID?.uuidString ?? "clock")
+    }
+
+    func windowPlacement(for workoutID: UUID?) -> WindowPlacement {
+        guard let data = defaults.data(forKey: windowKey(workoutID)),
+              let saved = try? JSONDecoder().decode(WindowPlacement.self, from: data) else {
+            return WindowPlacement()
+        }
+        return saved
+    }
+
+    func saveWindowPlacement(_ placement: WindowPlacement, for workoutID: UUID?) {
+        if let workoutID, workout(id: workoutID) == nil { return }
+        guard let data = try? JSONEncoder().encode(placement) else { return }
+        defaults.set(data, forKey: windowKey(workoutID))
+    }
+
     func togglePin(_ id: UUID) {
         if !pinned.insert(id).inserted { pinned.remove(id) }
         persist()
@@ -309,6 +328,7 @@ final class FlipCountSettings {
         plans.removeAll { $0.id == id }
         pinned.remove(id)
         exercises.removeAll { $0.id == id }
+        defaults.removeObject(forKey: windowKey(id))
         persist()
     }
 

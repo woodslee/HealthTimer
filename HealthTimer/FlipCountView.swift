@@ -20,7 +20,8 @@ struct FlipCountView: View {
         self.settings = settings
         self.template = template
         self.session = session
-        _layout = State(initialValue: settings.options.layout)
+        _layout = State(initialValue: settings.windowPlacement(for: template.id)
+            .openingLayout(default: settings.options.layout))
     }
 
     private var palette: StudioPalette { StudioPalette(scheme) }
@@ -76,7 +77,7 @@ struct FlipCountView: View {
             }
         }
         .frame(minWidth: 360, minHeight: 280)
-        .background(TrainingWindowMode(layout: layout))
+        .background(ChildWindowPlacement(settings: settings, workoutID: template.id, mini: layout == .mini))
         .preventIdleSleep(while: session.running)
         .preferredColorScheme(settings.options.theme.colorScheme)
         .sheet(isPresented: $showSettings) {
@@ -219,36 +220,5 @@ struct FlipCountView: View {
             .buttonStyle(.plain)
             .padding(.vertical, compact ? 10 : 16)
         }
-    }
-}
-
-// 迷你模式只调整本窗口，返回标准模式时恢复先前位置。
-private struct TrainingWindowMode: NSViewRepresentable {
-    let layout: StudioLayout
-
-    final class Host: NSView {
-        var originalFrame: NSRect?
-        var mini = false
-        override func viewDidMoveToWindow() { super.viewDidMoveToWindow(); apply() }
-        func apply() {
-            guard let window, !window.styleMask.contains(.fullScreen) else { return }
-            if mini, originalFrame == nil {
-                originalFrame = window.frame
-                var frame = window.frameRect(forContentRect: NSRect(x: 0, y: 0, width: 392, height: 286))
-                frame.origin = NSPoint(x: window.frame.minX, y: window.frame.maxY - frame.height)
-                window.level = .floating
-                window.setFrame(frame, display: true)
-            } else if !mini, let originalFrame {
-                window.level = .normal
-                window.setFrame(originalFrame, display: true)
-                self.originalFrame = nil
-            }
-        }
-    }
-
-    func makeNSView(context: Context) -> Host { Host() }
-    func updateNSView(_ view: Host, context: Context) {
-        view.mini = layout == .mini
-        DispatchQueue.main.async { [weak view] in view?.apply() }
     }
 }

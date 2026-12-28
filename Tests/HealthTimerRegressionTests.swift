@@ -16,6 +16,7 @@ struct HealthTimerRegressionTests {
             try testExerciseLibrary()
             try testLauncherMigrationAndOrdering()
             try testIndependentWorkouts()
+            try testWindowPlacement()
             try testClockCards()
             try testThreeDigitDisplay()
             try testUpcomingSetCountdown()
@@ -230,6 +231,51 @@ struct HealthTimerRegressionTests {
                        "Renaming one workout keeps both window IDs and their independent settings")
         }
         print("PASS independent workout snapshots and live template edits")
+    }
+
+    @MainActor
+    private static func testWindowPlacement() throws {
+        try withDefaults { defaults in
+            let settings = FlipCountSettings(defaults: defaults)
+            var exercise = settings.exercises[0]
+            let other = settings.exercises[1].id
+            let plan = settings.plans[0].id
+            let clock = WindowPlacement(standard: CGRect(x: 40, y: 80, width: 560, height: 268))
+            let training = WindowPlacement(standard: CGRect(x: -900, y: 190, width: 675, height: 480),
+                                           mini: CGRect(x: 20, y: 20, width: 425, height: 330),
+                                           wasMini: true, defaultLayout: .normal)
+            let sequence = WindowPlacement(standard: CGRect(x: 80, y: 75, width: 720, height: 550))
+            settings.saveWindowPlacement(clock, for: nil)
+            settings.saveWindowPlacement(training, for: exercise.id)
+            settings.saveWindowPlacement(sequence, for: plan)
+            exercise.name = "改名后的动作"
+            try expect(settings.save(exercise), "Renaming a workout should succeed")
+
+            let reopened = FlipCountSettings(defaults: defaults)
+            let saved = reopened.windowPlacement(for: exercise.id)
+            try expect(reopened.windowPlacement(for: nil) == clock, "Clock placement must persist independently")
+            try expect(saved == training, "Renaming cannot lose standard or mini placement")
+            try expect(reopened.windowPlacement(for: plan) == sequence, "Plans need independent placements")
+            try expect(reopened.windowPlacement(for: other) == WindowPlacement(), "New windows use their defaults")
+            try expect(saved.openingLayout(default: .normal) == .mini, "Restore the last mini window")
+            try expect(saved.openingLayout(default: .focus) == .focus, "Respect a changed default layout")
+            let primary = CGRect(x: 0, y: 0, width: 1440, height: 900)
+            let secondary = primary.offsetBy(dx: -1440, dy: 0)
+            try expect(saved.frame(mini: false, screens: [primary, secondary], fallback: primary) == training.standard,
+                       "Opening from another display must preserve negative coordinates")
+            try expect(saved.frame(mini: false, screens: [primary], fallback: primary)
+                       == CGRect(x: 0, y: 190, width: 675, height: 480), "Disconnected screens must leave windows reachable")
+            let spanning = WindowPlacement(standard: CGRect(x: -250, y: 150, width: 700, height: 420))
+            try expect(spanning.frame(mini: false, screens: [primary, secondary], fallback: primary) == spanning.standard,
+                       "A window deliberately placed across two displays should stay there")
+            let smaller = CGRect(x: 0, y: 0, width: 640, height: 400)
+            try expect(sequence.frame(mini: false, screens: [smaller], fallback: smaller) == smaller,
+                       "A window larger than the available display must fit after a resolution change")
+            reopened.delete(plan)
+            reopened.saveWindowPlacement(sequence, for: plan)
+            try expect(reopened.windowPlacement(for: plan) == WindowPlacement(), "Deleting a plan clears its placement")
+        }
+        print("PASS clock, workout, plan and mini window placement across launches")
     }
 
     @MainActor
